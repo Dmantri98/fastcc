@@ -1,3 +1,7 @@
-[submodule "emhash"]
-	path = emhash
-	url = git@github.com:ktprime/emhash.git
+[submodule "ankerl"]
+	path = unordered_dense
+	url = git@github.com:martinus/unordered_dense.git
+
+[submodule "taskflow"]
+    path = taskflow
+    url = git@github.com:taskflow/taskflow.git

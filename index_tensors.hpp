@@ -1,7 +1,4 @@
 #include <ankerl/unordered_dense.h>
-#include <tsl/hopscotch_map.h>
-#include <tsl/hopscotch_set.h>
-#include <emhash/hash_table8.hpp>
 #include "coordinate.hpp"
 #include "timer.hpp"
 #include <omp.h>
@@ -405,8 +402,6 @@ public:
 };
 
 template <class DT> class SmallIndexedTensor {
-  // using hashmap_vals =
-  //     emhash8::HashMap<uint64_t, std::vector<std::pair<uint64_t, DT>>>;
   using hashmap_vals =
       ankerl::unordered_dense::map<uint64_t,
                                    std::vector<std::pair<uint64_t, DT>>>;
@@ -548,7 +543,7 @@ template <class DT> class IndexedTensor {
   //     tsl::hopscotch_map<BoundedCoordinate,
   //                        std::vector<std::pair<BoundedCoordinate, DT>>>;
   using hashmap_vals =
-      emhash8::HashMap<BoundedCoordinate,
+      ankerl::unordered_dense::map<BoundedCoordinate,
                        std::vector<std::pair<BoundedCoordinate, DT>>>;
 
 public:
@@ -691,7 +686,7 @@ DT hash_join(std::vector<std::pair<uint64_t, DT>> &left,
 
 template <class DT> class OutputTensorHashMap2D {
 private:
-  using lowest_map = emhash8::HashMap<uint64_t, DT>;
+  using lowest_map = ankerl::unordered_dense::map<uint64_t, DT>;
   std::forward_list<std::pair<uint64_t, lowest_map>> nonzeros;
 
 public:
@@ -894,12 +889,8 @@ public:
 
 template <class DT> class OutputTensorHashMap3D {
 private:
-  // using lowest_map =
-  //     tsl::hopscotch_map<uint64_t, DT>;
-  // using lowest_map = ankerl::unordered_dense::map<uint64_t, DT>;
-  using lowest_map = emhash8::HashMap<uint64_t, DT>;
-  // using lowest_map = absl::flat_hash_map<uint64_t, DT>;
-  using middle_map = tsl::hopscotch_map<uint64_t, lowest_map>;
+  using lowest_map = ankerl::unordered_dense::map<uint64_t, DT>;
+  using middle_map = ankerl::unordered_dense::map<uint64_t, lowest_map>;
   std::forward_list<std::pair<uint64_t, middle_map>> nonzeros;
   lowest_map *current_lowest = nullptr;
 
