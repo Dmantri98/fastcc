@@ -1,7 +1,6 @@
-[submodule "ankerl"]
+[submodule "taskflow"]
+	path = taskflow
+	url = git@github.com:taskflow/taskflow.git
+[submodule "unordered_dense"]
 	path = unordered_dense
 	url = git@github.com:martinus/unordered_dense.git
-
-[submodule "taskflow"]
-    path = taskflow
-    url = git@github.com:taskflow/taskflow.git
