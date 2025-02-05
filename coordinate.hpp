@@ -475,6 +475,7 @@ public:
       }
     }
   }
+  int get_dimensionality() const { return dimensionality; }
   void concat(const CompactCordinate &other) {
     this->coords = (uint32_t*) realloc(this->coords, this->dimensionality + other.dimensionality);
     if(this->coords == nullptr){
@@ -487,6 +488,13 @@ public:
            other.dimensionality);
   }
   CoOrdinate as_coordinate(int dim) const;
+  std::string to_string() const {
+    std::string str = "";
+    for (int i = 0; i < dimensionality; i++) {
+      str += std::to_string(this->coords[i]) + ",";
+    }
+    return str;
+  }
 };
 
 template <class DT> class BigintNNZ {

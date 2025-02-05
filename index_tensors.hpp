@@ -15,6 +15,9 @@ public:
   CompactNNZ(DT data, CompactCordinate cord) : data(data), cord(cord) {}
   DT get_data() { return data; }
   CompactCordinate get_cord() { return cord; }
+  std::string to_string() {
+    return cord.to_string() + ": " + std::to_string(data);
+  }
 };
 
 template <class DT> class AtomicNodeNNZ {
@@ -31,38 +34,6 @@ public:
 
 template <class DT> class Tensor;
 
-template <class DT> class AtomicListTensor {
-  std::atomic<AtomicNodeNNZ<DT> *> head = nullptr;
-  int dimensionality = 42;
-
-public:
-  AtomicListTensor(int dimensionality = 0) {
-    this->dimensionality = dimensionality;
-  }
-
-  AtomicListTensor(AtomicListTensor<DT> &&other) {
-    head.store(other.head.load());
-    // other.head = nullptr;
-    dimensionality = other.dimensionality;
-  }
-
-  void push_nnz(DT data, CompactCordinate cord) {
-    AtomicNodeNNZ<DT> *new_node = new AtomicNodeNNZ<DT>(data, cord);
-    AtomicNodeNNZ<DT> *old_head = head;
-    do {
-      old_head = head.load();
-      new_node->next = old_head;
-    } while (!head.compare_exchange_weak(old_head, new_node));
-  }
-  int get_nnz_count() {
-    int count = 0;
-    for (AtomicNodeNNZ<DT> *current = head; current != nullptr;
-         current = current->next.load()) {
-      count++;
-    }
-    return count;
-  }
-};
 template <class DT> class NNZNode {
 private:
   CompactNNZ<DT> nnz;
@@ -72,6 +43,8 @@ public:
   NNZNode(DT data, CompactCordinate cord) : nnz(data, cord), next(nullptr) {}
   NNZNode<DT> *get_next() { return next; }
   void set_next(NNZNode<DT> *next) { this->next = next; }
+  int get_dimensionality() { return nnz.get_cord().get_dimensionality(); }
+  std::string to_string() { return nnz.to_string(); }
 };
 
 template <class DT> class ListTensor {
@@ -109,6 +82,12 @@ public:
       }
       return count;
   }
+  int get_dimensionality(){
+      if(this->dimensionality == 0){
+          this->dimensionality = this->head->get_dimensionality();
+      }
+      return dimensionality;
+  }
   void concatenate(ListTensor& other){
       if(this->tail == nullptr){
           this->head = other.head;
@@ -120,7 +99,15 @@ public:
       this->tail = other.tail;
       count += other.count;
   }
+  std::string to_string(){
+      std::string str = "";
+      for(NNZNode<DT>* current = head; current != nullptr; current = current->get_next()){
+          str += current->to_string() + "\n";
+      }
+      return str;
+  }
 };
+
 
 template <class DT> class CompactTensor {
   uint64_t num_nonzeros = 0;
@@ -166,7 +153,7 @@ public:
   NNZ(int dimensionality, int *shape) {
     std::random_device rd;
     std::mt19937 gen(rd());
-    std::uniform_real_distribution<> disf(0, 1);
+    std::uniform_real_distribution<> disf(0.4, 1);
     std::uniform_int_distribution<> dis_cords[dimensionality];
     for (int i = 0; i < dimensionality; i++) {
       dis_cords[i] = std::uniform_int_distribution<>(0, shape[i]);
@@ -215,191 +202,6 @@ public:
 };
 template <> void NNZ<double>::set_zero() { data = 0.0; }
 template <> void NNZ<float>::set_zero() { data = 0.0; }
-
-template <class DT> class Tensor;
-class SymbolicTensor {
-  std::vector<CoOrdinate> indices;
-  using hashmap_counts = tsl::hopscotch_map<CoOrdinate, int>;
-  using hashmap_shape =
-      tsl::hopscotch_map<CoOrdinate,
-                         std::vector<std::pair<CoOrdinate, CoOrdinate>>>;
-  std::vector<int> shape;
-  void _infer_shape() {
-    if (shape.size() == 0) {
-      shape = std::vector<int>(indices[0].get_dimensionality(), -1);
-      for (auto &cord : indices) {
-        for (int i = 0; i < cord.get_dimensionality(); i++) {
-          if (cord.get_index(i) > shape[i]) {
-            shape[i] = cord.get_index(i);
-          }
-        }
-      }
-      for (int i = 0; i < shape.size(); i++) {
-        shape[i] += 1;
-      }
-      std::vector<int> zeroindexed_shape;
-      for (int i = 0; i < shape.size(); i++) {
-        zeroindexed_shape.push_back(shape[i] - 1);
-      }
-      for (auto &ind : indices) {
-        ind.set_shape(zeroindexed_shape);
-      }
-    }
-  }
-
-  void index_counts(CoOrdinate contraction, hashmap_counts &indexed_tensor) {
-    for (auto &cord : *this) {
-      auto filtered_coords = cord.gather(contraction);
-      auto ref = indexed_tensor.find(filtered_coords);
-      if (ref != indexed_tensor.end()) {
-        ref.value() += 1;
-      } else {
-        indexed_tensor[filtered_coords] = 1;
-      }
-    }
-    return;
-  }
-
-public:
-  ~SymbolicTensor() { indices.clear(); }
-  using iterator = typename std::vector<CoOrdinate>::iterator;
-  iterator begin() { return indices.begin(); }
-  iterator end() { return indices.end(); }
-  template <class DT> SymbolicTensor(Tensor<DT> &some_tensor) {
-    for (auto &nnz : some_tensor) {
-      indices.push_back(nnz.get_coords());
-    }
-  }
-  template <class It> SymbolicTensor(It begin, It end) {
-    for (auto it = begin; it != end; it++) {
-      indices.emplace_back(*it);
-    }
-  }
-  SymbolicTensor(CoOrdinate singleton) { indices.push_back(singleton); }
-  int get_size() { return indices.size(); }
-  std::vector<int> get_shape() {
-    _infer_shape();
-    return shape;
-  }
-  int count_ops(SymbolicTensor &other, CoOrdinate left_contraction,
-                CoOrdinate right_contraction) {
-    assert(left_contraction.get_dimensionality() ==
-           right_contraction.get_dimensionality());
-    hashmap_counts first_index;
-    this->index_counts(left_contraction, first_index);
-    hashmap_counts second_index;
-    other.index_counts(right_contraction, second_index);
-    int ops = 0;
-    for (auto &entry : first_index) {
-      auto ref = second_index.find(entry.first);
-      if (ref != second_index.end()) {
-        ops += entry.second * ref->second;
-      }
-    }
-    return ops;
-  }
-
-  void index_shape(CoOrdinate contraction, CoOrdinate batch,
-                   hashmap_shape &indexed_tensor) {
-    for (auto &cord : *this) {
-      auto index_positions = CoOrdinate(batch, contraction);
-      auto index_coords = cord.gather(index_positions);
-      auto batch_coords = cord.gather(batch);
-      auto external_coords = cord.remove(index_positions);
-      auto ref = indexed_tensor.find(index_coords);
-      if (ref != indexed_tensor.end()) {
-        ref.value().push_back({batch_coords, external_coords});
-      } else {
-        indexed_tensor[index_coords] = {{batch_coords, external_coords}};
-      }
-    }
-    return;
-  }
-
-  // Returns a set of coordinates that are the result of the contraction of two
-  // tensors.
-  // order is: (batch indices, left external indices, right external indices).
-  // order within batch indices is dependent on the left operand
-  tsl::hopscotch_set<CoOrdinate> output_shape(SymbolicTensor &other,
-                                              CoOrdinate left_contr,
-                                              CoOrdinate left_batch,
-                                              CoOrdinate right_contr,
-                                              CoOrdinate right_batch) {
-    hashmap_shape first_index;
-    this->index_shape(left_contr, left_batch, first_index);
-    hashmap_shape second_index;
-    other.index_shape(right_contr, right_batch, second_index);
-    tsl::hopscotch_set<CoOrdinate> output;
-    // Join on the keys of the map, cartesian product of the values.
-    for (auto &entry : first_index) {
-      auto ref = second_index.find(entry.first);
-      if (ref != second_index.end()) {
-        for (auto &leftcord : entry.second) {
-          for (auto &rightcord : ref->second) {
-            CoOrdinate batch_coords = leftcord.first;
-            // CoOrdinate external_coords =
-            //     CoOrdinate(leftcord.second, rightcord.second);
-            CoOrdinate output_coords =
-                CoOrdinate(batch_coords, leftcord.second, rightcord.second);
-            output.insert(output_coords);
-          }
-        }
-      }
-    }
-    return output;
-  }
-
-  std::pair<SymbolicTensor, double> contract_dense(SymbolicTensor &other,
-                                                   CoOrdinate left_contraction,
-                                                   CoOrdinate left_batch,
-                                                   CoOrdinate right_contraction,
-                                                   CoOrdinate right_batch) {
-    CoOrdinate left_shape = this->get_shape();
-    CoOrdinate right_shape = other.get_shape();
-    CoOrdinate left_batch_shape = left_shape.gather(left_batch);
-    CoOrdinate right_batch_shape = right_shape.gather(right_batch);
-    CoOrdinate left_contraction_shape = left_shape.gather(left_contraction);
-    CoOrdinate right_contraction_shape = right_shape.gather(right_contraction);
-
-    assert(left_contraction_shape == right_contraction_shape);
-    assert(left_batch_shape == right_batch_shape);
-    CoOrdinate left_external_shape =
-        left_shape.remove(CoOrdinate(left_batch, left_contraction));
-    CoOrdinate right_external_shape =
-        right_shape.remove(CoOrdinate(right_batch, right_contraction));
-    CoOrdinate output_shape =
-        CoOrdinate(left_batch_shape, left_external_shape, right_external_shape);
-    double dense_cost = 1.0;
-    for (auto &coord : output_shape) {
-      dense_cost *= coord;
-    }
-    for (auto &coord : left_contraction_shape) {
-      dense_cost *= coord;
-    }
-    std::vector<int> output_shape_vec;
-    for (auto &_one_indexed_cord : output_shape) {
-      output_shape_vec.push_back(_one_indexed_cord - 1);
-    }
-    SymbolicTensor output = SymbolicTensor(CoOrdinate(output_shape_vec));
-    return {output, dense_cost};
-  }
-
-  std::pair<SymbolicTensor, double> contract(SymbolicTensor &other,
-                                             CoOrdinate left_contraction,
-                                             CoOrdinate left_batch,
-                                             CoOrdinate right_contraction,
-                                             CoOrdinate right_batch) {
-    auto start = std::chrono::high_resolution_clock::now();
-    tsl::hopscotch_set<CoOrdinate> output_coords = this->output_shape(
-        other, left_contraction, left_batch, right_contraction, right_batch);
-    auto end = std::chrono::high_resolution_clock::now();
-    double time_taken =
-        std::chrono::duration_cast<std::chrono::microseconds>(end - start)
-            .count();
-    return {SymbolicTensor(output_coords.begin(), output_coords.end()),
-            time_taken};
-  }
-};
 
 template <class DT> class SmallIndexedTensor {
   using hashmap_vals =
@@ -996,110 +798,3 @@ public:
     return count;
   }
 };
-
-template <class DT> class OutputTensorSort {
-private:
-  using lowest_map =
-      std::vector<BigintNNZ<DT>>; // TODO: this is of size 80k at max,
-                                  // seems like. maybe do SMJ
-  using middle_map = tsl::hopscotch_map<uint64_t, lowest_map>;
-  std::forward_list<std::pair<uint64_t, middle_map>> nonzeros;
-  lowest_map *current_lowest = nullptr;
-
-public:
-  bool is_same_row(BoundedCoordinate &left_ext) {
-    uint64_t key = left_ext.as_bigint();
-
-    if (this->nonzeros.empty())
-      return true;
-    if (this->nonzeros.front().first == key)
-      return true;
-    return false;
-  }
-  void add_row(const BoundedCoordinate &left_ext) {
-    uint64_t key = left_ext.as_bigint();
-    nonzeros.push_front({key, {}});
-  }
-  void move_sliceptr(const BoundedCoordinate &left_external_cord,
-                     const BoundedCoordinate &batch_cord) {
-    // assumes you're talking about current row. it won't deduplicate across
-    // rows
-    uint64_t left_external = left_external_cord.as_bigint();
-    uint64_t batch = batch_cord.as_bigint();
-    assert(!this->nonzeros.empty());
-    assert(this->nonzeros.front().first ==
-           left_external); // TODO: can remove before flight.
-    middle_map &middle_slice = nonzeros.front().second;
-    auto lowest_iter = middle_slice.find(batch);
-    if (lowest_iter == middle_slice.end()) {
-      middle_slice[batch] = {};
-    }
-    current_lowest = &middle_slice[batch];
-  }
-  void update_last_row(const BoundedCoordinate &right_cord, DT data) {
-    // assumes we're in the correct first and middle slice, else no
-    // deduplication.
-    uint64_t right = right_cord.as_bigint();
-    current_lowest->emplace_back(right, data);
-  }
-  CompactTensor<DT> drain(BoundedCoordinate &sample_batch,
-                          BoundedCoordinate &sample_left,
-                          BoundedCoordinate &sample_right) {
-    CompactTensor<DT> result(this->get_nnz_count(),
-                             sample_batch.get_dimensionality() +
-                                 sample_left.get_dimensionality() +
-                                 sample_right.get_dimensionality());
-    this->drain_into(result, sample_batch, sample_left, sample_right);
-
-    return result;
-  }
-  void drain_into(CompactTensor<DT> &result, BoundedCoordinate &sample_batch,
-                  BoundedCoordinate &sample_left,
-                  BoundedCoordinate &sample_right) {
-    for (auto &first_slice : nonzeros) {
-      // CoOrdinate leftex = BoundedCoordinate(first_slice.first,
-      // sample_left).as_coordinate();
-      for (auto s = first_slice.second.begin(); s != first_slice.second.end();
-           s++) {
-        auto batch_cord = s->first;
-        auto &vecref = s.value();
-        // CoOrdinate batch = BoundedCoordinate(second_slice.first,
-        // sample_batch).as_coordinate();
-        std::sort(vecref.begin(), vecref.end(), [](auto a, auto b) {
-          return a.get_bigint() < b.get_bigint();
-        });
-        DT sum = DT();
-        uint64_t last = vecref[0].get_bigint();
-        for (auto &nnz : vecref) {
-          if (nnz.get_bigint() == last) {
-            sum += nnz.get_value();
-            continue;
-          }
-          // CoOrdinate rightex = BoundedCoordinate(nnz.first,
-          // sample_right).as_coordinate();
-          CompactCordinate this_cord =
-              CompactCordinate(batch_cord, sample_batch, first_slice.first,
-                               sample_left, last, sample_right);
-          result.push_nnz(nnz.get_value(), this_cord);
-          last = nnz.get_bigint();
-          sum = nnz.get_value();
-        }
-        CompactCordinate this_cord =
-            CompactCordinate(batch_cord, sample_batch, first_slice.first,
-                             sample_left, last, sample_right);
-        result.push_nnz(sum, this_cord);
-      }
-    }
-  }
-  size_t get_nnz_count() {
-    size_t count = 0;
-    for (auto &top_slice : nonzeros) {
-      for (auto &middle_slice : top_slice.second) {
-        count += middle_slice.second.size();
-      }
-    }
-    return count;
-  }
-};
-
-

@@ -1,0 +1,44 @@
+# Set the minimum required version of CMake
+cmake_minimum_required(VERSION 3.20)
+
+# Set the project name
+project(FastCCTests)
+
+# Enable testing
+enable_testing()
+# Fetch GoogleTest using CMake's FetchContent module
+include(FetchContent)
+FetchContent_Declare(
+    googletest
+    GIT_REPOSITORY https://github.com/google/googletest.git
+    GIT_TAG main  # You can adjust the version as needed
+)
+
+# Make sure GoogleTest is built before the tests
+FetchContent_MakeAvailable(googletest)
+
+
+message("Gtest include dirs: ${googletest_SOURCE_DIR}")
+# Specify the C++ standard
+set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -g -fopenmp")
+
+add_subdirectory(${CMAKE_SOURCE_DIR}/unordered_dense)
+# Include GoogleTest directories
+include_directories(${googletest_SOURCE_DIR} ${PWD} ${CMAKE_SOURCE_DIR}/taskflow/taskflow)
+
+# Add the source files for your main application and tests
+add_executable(tests
+    tests.cc  # Your main test file that includes the tests
+)
+
+# Link GoogleTest libraries to the test executable
+target_link_libraries(tests
+    gtest
+    gtest_main
+    pthread unordered_dense::unordered_dense)
+
+# Add a test for CTest (to run with `ctest` or `make test`)
+add_test(NAME TensorContractionTests COMMAND tests)
+
+
