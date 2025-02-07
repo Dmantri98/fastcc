@@ -698,6 +698,9 @@ public:
     // }
     // return true;
   }
+  bool operator<(const CoOrdinate &other) const {
+    return mybits.to_ullong() < other.mybits.to_ullong();
+  }
   uint64_t linearize() const {
     if (get_shape().size() == 0) {
       std::cerr << "Need to set shape before hashing coordinate" << std::endl;

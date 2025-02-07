@@ -6,6 +6,7 @@
 #include <list>
 #include <random>
 #include <cmath>
+template<class DT> class NNZ;
 
 template <class DT> class CompactNNZ {
   CompactCordinate cord;
@@ -13,26 +14,15 @@ template <class DT> class CompactNNZ {
 
 public:
   CompactNNZ(DT data, CompactCordinate cord) : data(data), cord(cord) {}
-  DT get_data() { return data; }
-  CompactCordinate get_cord() { return cord; }
+  DT get_data() const { return data; }
+  CompactCordinate get_cord() const { return cord; }
   std::string to_string() {
     return cord.to_string() + ": " + std::to_string(data);
   }
 };
 
-template <class DT> class AtomicNodeNNZ {
-  CompactCordinate cord;
-  DT data;
-
-public:
-  std::atomic<AtomicNodeNNZ<DT> *> next;
-  AtomicNodeNNZ(DT data, CompactCordinate cord)
-      : data(data), cord(cord), next(nullptr) {}
-  DT get_data() { return data; }
-  CompactCordinate get_cord() { return cord; }
-};
-
 template <class DT> class Tensor;
+template <class DT> class IndexedTensor;
 
 template <class DT> class NNZNode {
 private:
@@ -43,6 +33,7 @@ public:
   NNZNode(DT data, CompactCordinate cord) : nnz(data, cord), next(nullptr) {}
   NNZNode<DT> *get_next() { return next; }
   void set_next(NNZNode<DT> *next) { this->next = next; }
+  CompactNNZ<DT>const & get_nnz() { return nnz; }
   int get_dimensionality() { return nnz.get_cord().get_dimensionality(); }
   std::string to_string() { return nnz.to_string(); }
 };
@@ -105,6 +96,18 @@ public:
           str += current->to_string() + "\n";
       }
       return str;
+  }
+  Tensor<DT> to_tensor() {
+      Tensor<DT> result;
+      for (NNZNode<DT> *current = head; current != nullptr;
+           current = current->get_next()) {
+          NNZ<DT> nnz = NNZ<DT>(current->get_nnz().get_data(),
+                                current->get_nnz().get_cord().as_coordinate());
+          result.get_nonzeros().push_back(nnz);
+      }
+      result._infer_shape();
+      result._infer_dimensionality();
+      return result;
   }
 };
 
@@ -381,6 +384,7 @@ public:
       }
     }
   }
+  
   DT get_valat(CoOrdinate index_coords, CoOrdinate rem_coords) {
     BoundedCoordinate remaining_coords = rem_coords.get_bounded(shape);
     auto it = indexed_tensor.find(index_coords.get_bounded(shape));

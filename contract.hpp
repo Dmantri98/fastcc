@@ -38,9 +38,10 @@ public:
     return sum;
   }
   void write(std::string fname);
-  int get_dimensionality() {
+  int get_dimensionality() const {
     if (dimensionality == 42) {
-      this->_infer_dimensionality();
+        std::cerr << "Error, trying to access dimensionality of an uninitialized tensor" << std::endl;
+        exit(1);
     }
     return dimensionality;
   }
@@ -75,7 +76,8 @@ public:
   }
   Tensor(int size = 0) { nonzeros.reserve(size); }
   std::vector<NNZ<DT>> &get_nonzeros() { return nonzeros; }
-  int get_size() { return nonzeros.size(); }
+  const NNZ<DT> &nnz_at(int index) const { return nonzeros[index]; }
+  int get_size() const { return nonzeros.size(); }
   void _infer_dimensionality() {
     if (nonzeros.size() > 0) {
       dimensionality = nonzeros[0].get_coords().get_dimensionality();
@@ -119,19 +121,6 @@ public:
         nnz.get_coords().set_shape(shape_vec);
       }
     }
-  }
-  DT get_valat(CoOrdinate coords) {
-    // TODO: merge this with the operator[]
-    for (auto &nnz : nonzeros) {
-      auto this_coords = nnz.get_coords();
-      if (this_coords == coords) {
-        return nnz.get_data();
-      } else {
-      }
-    }
-    std::cerr << "Error, trying to access a non-existent coordinate"
-              << std::endl;
-    exit(1);
   }
 
   template <class Right>
@@ -597,6 +586,27 @@ template <class RES, class RIGHT>
     }
     return DT();
   }
+  void sort_nnz(){
+    std::sort(nonzeros.begin(), nonzeros.end(), [](NNZ<DT> &a, NNZ<DT> &b) {
+      return a.get_coords() < b.get_coords();
+    });
+  }
+  bool operator==(const Tensor<DT> &other) const{
+      //EXPECTS SORTED TENSORS
+    if (this->get_dimensionality() != other.get_dimensionality()) {
+      return false;
+    }
+    if (this->get_size() != other.get_size()) {
+      return false;
+    }
+    for (int iter = 0; iter < this->get_size(); iter++) {
+      if (!(nnz_at(iter) == other.nnz_at(iter))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
 };
 
 template <class DT> Tensor<DT> CompactTensor<DT>::to_tensor() {
