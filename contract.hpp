@@ -355,7 +355,7 @@ template <class RES, class RIGHT>
 
   // This version has no batch indices
   template <class RES, class RIGHT>
-  CompactTensor<RES>
+  ListTensor<RES>
   inner_outer_multiply(Tensor<RIGHT> &other, CoOrdinate left_contr,
                        CoOrdinate right_contr) {
     // for l
@@ -376,16 +376,15 @@ template <class RES, class RIGHT>
     BoundedCoordinate sample_left = this->nonzeros[0]
                                         .get_coords()
                                         .remove(left_contr)
-                                        .get_bounded(this->get_shape_ref());
+                                        .get_bounded();
     BoundedCoordinate sample_right = other.nonzeros[0]
                                          .get_coords()
                                          .remove(right_contr)
-                                         .get_bounded(other.get_shape_ref());
+                                         .get_bounded();
     end = std::chrono::high_resolution_clock::now();
     double time_taken =
         std::chrono::duration_cast<std::chrono::microseconds>(end - start)
             .count();
-    std::cout << "Time taken to index: " << time_taken << std::endl;
 
     start = std::chrono::high_resolution_clock::now();
     OutputTensorHashMap2D<RES> result;
@@ -420,19 +419,14 @@ template <class RES, class RIGHT>
     time_taken =
         std::chrono::duration_cast<std::chrono::microseconds>(end - start)
             .count();
-    std::cout << "Time taken to contract: " << time_taken << std::endl;
-    std::cout << "Got " << result.get_nnz_count() << " nonzeros" << std::endl;
     start = std::chrono::high_resolution_clock::now();
 
-    CompactTensor<RES> result_tensor =
-        result.drain(sample_left, sample_right);
+    ListTensor<RES> result_tensor;
+    result.drain_into(result_tensor, sample_left, sample_right);
     end = std::chrono::high_resolution_clock::now();
     time_taken =
         std::chrono::duration_cast<std::chrono::microseconds>(end - start)
             .count();
-    std::cout << "Time taken to writeback: " << time_taken << std::endl;
-    std::cout << "Got " << result_tensor.get_nnz_count() << " nonzeros"
-              << std::endl;
 
     return result_tensor;
   }

@@ -523,7 +523,7 @@ public:
     for (auto &first_slice : nonzeros) {
       for (auto &nnz : first_slice.second) {
         CompactCordinate this_cord = CompactCordinate(
-            first_slice.first, sample_left, nnz.first, sample_right);
+            first_slice.first, sample_left, nnz.first, sample_right, 0);
         result.push_nnz(nnz.second, this_cord);
       }
     }

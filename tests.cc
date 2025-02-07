@@ -137,8 +137,48 @@ class FastccTensorMultiplyTest : public ::testing::Test {
     Tensor<float> *left_tensor;
     Tensor<float> *right_tensor;
 };
+TEST_F(FastccTensorMultiplyTest, SmallTensorInOutMultiply) {
+    CoOrdinate left_contr({1});
+    CoOrdinate right_contr({1});
 
-TEST_F(FastccTensorMultiplyTest, SmallTensorMultiply) {
+    // Call fastcc_multiply method
+    ListTensor<float> result = this->left_tensor->inner_outer_multiply<float>(*this->right_tensor, left_contr, right_contr);
+
+    // Check the dimensions of the result tensor
+    EXPECT_EQ(result.get_dimensionality(), 4);
+    Tensor<float> ground_truth(100);
+    for (int i = 0; i < I; i++) {
+        for (int j = 0; j < J; j++) {
+          for (int q = 0; q < Q; q++) {
+            for (int r = 0; r < R; r++) {
+              auto res_nnz = 0.0;
+              for (int p = 0; p < P; p++) {
+                auto left = (*this->left_tensor)[CoOrdinate({i, p, q})];
+                auto right = (*this->right_tensor)[CoOrdinate({j, p, r})];
+                res_nnz += left * right;
+              }
+              if (res_nnz != 0) {
+                NNZ<float> nnz(res_nnz, CoOrdinate({i, q, j, r}));
+                ground_truth.get_nonzeros().push_back(nnz);
+              }
+            }
+          }
+        }
+    }
+    //std::cout<<"ground truth nnz count: "<<ground_truth.get_size()<<std::endl;
+    EXPECT_EQ(result.compute_nnz_count(), ground_truth.get_size());
+
+    ground_truth._infer_shape();
+    ground_truth._infer_dimensionality();
+    ground_truth.sort_nnz();
+    Tensor<float> result_tensor = result.to_tensor();
+    result_tensor._infer_shape();
+    result_tensor._infer_dimensionality();
+    result_tensor.sort_nnz();
+    EXPECT_EQ(result_tensor, ground_truth);
+}
+
+TEST_F(FastccTensorMultiplyTest, SmallTensorFastccMultiply) {
     CoOrdinate left_contr({1});
     CoOrdinate right_contr({1});
 
@@ -175,8 +215,6 @@ TEST_F(FastccTensorMultiplyTest, SmallTensorMultiply) {
     Tensor<float> result_tensor = result.to_tensor();
     result_tensor._infer_shape();
     result_tensor._infer_dimensionality();
-    result_tensor.write("result.tns");
-    ground_truth.write("ground_truth.tns");
     result_tensor.sort_nnz();
     EXPECT_EQ(result_tensor, ground_truth);
 }
