@@ -81,13 +81,16 @@ public:
   }
   void concatenate(ListTensor& other){
       if(this->tail == nullptr){
+          assert(this->head == nullptr && this->count == 0);
           this->head = other.head;
           this->tail = other.tail;
-          this->count += other.count;
+          this->count = other.count;
           return;
       }
       this->tail->set_next(other.head);
-      this->tail = other.tail;
+      if(other.tail != nullptr){
+          this->tail = other.tail;
+      }
       count += other.count;
   }
   std::string to_string(){
@@ -105,8 +108,9 @@ public:
                                 current->get_nnz().get_cord().as_coordinate());
           result.get_nonzeros().push_back(nnz);
       }
-      result._infer_shape();
-      result._infer_dimensionality();
+      assert(this->compute_nnz_count() == result.get_size());
+      assert(this->run_through_nnz() == result.get_size());
+      
       return result;
   }
 };
@@ -344,9 +348,6 @@ public:
 };
 
 template <class DT> class IndexedTensor {
-  // using hashmap_vals =
-  //     tsl::hopscotch_map<BoundedCoordinate,
-  //                        std::vector<std::pair<BoundedCoordinate, DT>>>;
   using hashmap_vals =
       ankerl::unordered_dense::map<BoundedCoordinate,
                        std::vector<std::pair<BoundedCoordinate, DT>>>;
@@ -377,7 +378,6 @@ public:
       BoundedCoordinate remaining = full_coordinate.remove(filter_pos);
       auto it = indexed_tensor.find(index);
       if (it != indexed_tensor.end()) {
-        // it.value().push_back({remaining, nnz.get_data()});
         it->second.push_back({remaining, nnz.get_data()});
       } else {
         indexed_tensor[index] = {{remaining, nnz.get_data()}};
@@ -386,8 +386,8 @@ public:
   }
   
   DT get_valat(CoOrdinate index_coords, CoOrdinate rem_coords) {
-    BoundedCoordinate remaining_coords = rem_coords.get_bounded(shape);
-    auto it = indexed_tensor.find(index_coords.get_bounded(shape));
+    BoundedCoordinate remaining_coords = rem_coords.get_bounded();
+    auto it = indexed_tensor.find(index_coords.get_bounded());
     if (it != indexed_tensor.end()) {
       for (auto &pair : it.value()) {
         if (pair.first == remaining_coords) {

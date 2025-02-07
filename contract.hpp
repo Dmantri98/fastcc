@@ -193,11 +193,11 @@ template <class RES, class RIGHT>
     BoundedCoordinate sample_left = this->nonzeros[0]
                                       .get_coords()
                                       .remove(left_contr)
-                                      .get_bounded(this->get_shape_ref());
+                                      .get_bounded();
     BoundedCoordinate sample_right = other.nonzeros[0]
                                          .get_coords()
                                          .remove(right_contr)
-                                         .get_bounded(other.get_shape_ref());
+                                         .get_bounded();
     int num_workers = std::thread::hardware_concurrency() / 2;
     init_heaps(num_workers);
     tf::Taskflow taskflow;

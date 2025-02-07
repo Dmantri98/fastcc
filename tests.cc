@@ -6,7 +6,7 @@
 #include <gtest/gtest.h>
 #include <vector>
 
-class FastccMultiplyTest : public ::testing::Test {
+class FastccMatrixMultiplyTest : public ::testing::Test {
 protected:
     void SetUp() override {
         std::vector<CoOrdinate> positions = {
@@ -15,15 +15,15 @@ protected:
             CoOrdinate(std::vector<int>({1, 0})),
             CoOrdinate(std::vector<int>({1, 1}))
         };
-        left_tensor = new Tensor<float>(positions.begin(), positions.end());
-        left_tensor->_infer_shape();
-        right_tensor = new Tensor<float>(positions.begin(), positions.end());
-        right_tensor->_infer_shape();
+        small_matrix1 = new Tensor<float>(positions.begin(), positions.end());
+        small_matrix1->_infer_shape();
+        small_matrix2 = new Tensor<float>(positions.begin(), positions.end());
+        small_matrix2->_infer_shape();
         std::vector<CoOrdinate> sparse_cords;
         for (int i = 0; i < 100; i++) {
           for (int j = 0; j < 200; j++) {
             if ((i * 200 + j) % 7 == 0) {
-              sparse_cords.push_back(CoOrdinate(std::vector<int>({i, j})));
+              sparse_cords.push_back(CoOrdinate({i, j}));
             }
           }
         }
@@ -32,45 +32,50 @@ protected:
         for (int i = 0; i < 200; i++) {
           for (int j = 0; j < 100; j++) {
             if ((i * 100 + j) % 14 == 0) {
-              sparse_cords.push_back(CoOrdinate(std::vector<int>({i, j})));
+              sparse_cords.push_back(CoOrdinate({i, j}));
             }
           }
         }
         big_matrix2 = new Tensor<float>(sparse_cords.begin(), sparse_cords.end());
+
+
     }
 
     void TearDown() override {
-        delete left_tensor;
-        delete right_tensor;
+        delete small_matrix1;
+        delete small_matrix2;
         delete big_matrix1;
         delete big_matrix2;
     }
 
-    Tensor<float>* left_tensor;
-    Tensor<float>* right_tensor;
+    Tensor<float>* small_matrix1;
+    Tensor<float>* small_matrix2;
     Tensor<float>* big_matrix1;
     Tensor<float>* big_matrix2;
 };
 
-TEST_F(FastccMultiplyTest, SmallGEMM) {
+TEST_F(FastccMatrixMultiplyTest, SmallGEMM) {
     CoOrdinate left_contr({1});
     CoOrdinate right_contr({0});
 
     // Call fastcc_multiply method
-    ListTensor<float> result = this->left_tensor->fastcc_multiply<float>(*this->right_tensor, left_contr, right_contr);
+    ListTensor<float> result = this->small_matrix1->fastcc_multiply<float>(*this->small_matrix2, left_contr, right_contr);
 
     // Check the dimensions of the result tensor
     EXPECT_EQ(result.get_dimensionality(), 2);
     EXPECT_EQ(result.compute_nnz_count(), 4);
 }
 
-TEST_F(FastccMultiplyTest, BigandSparseGEMM){
+
+TEST_F(FastccMatrixMultiplyTest, BigandSparseGEMM){
     CoOrdinate left_contr({1});
     CoOrdinate right_contr({0});
 
     // Call fastcc_multiply method
     ListTensor<float> res_list = this->big_matrix1->fastcc_multiply<float>(*this->big_matrix2, left_contr, right_contr);
     Tensor<float> result = res_list.to_tensor();
+    result._infer_shape();
+    result._infer_dimensionality();
     Tensor<float> ground_truth(100);
     for (int i = 0; i < 100; i++) {
         for (int k = 0; k < 100; k++) {
@@ -94,4 +99,84 @@ TEST_F(FastccMultiplyTest, BigandSparseGEMM){
 
     // Check the dimensions of the result tensor
     EXPECT_EQ(result.get_dimensionality(), 2);
+}
+
+class FastccTensorMultiplyTest : public ::testing::Test {
+  protected:
+    void SetUp() override {
+        std::vector<CoOrdinate> a_cords;
+        for (int i = 0; i < I; i++) {
+          for (int p = 0; p < P; p++) {
+            for (int q = 0; q < Q; q++) {
+              if ((i * P * Q + p * Q + q) % 11 == 0) {
+                a_cords.push_back(CoOrdinate({i, p, q}));
+              }
+            }
+          }
+        }
+        left_tensor = new Tensor<float>(a_cords.begin(), a_cords.end());
+        std::vector<CoOrdinate> b_cords;
+        for (int j = 0; j < J; j++) {
+          for (int p = 0; p < P; p++) {
+            for (int r = 0; r < R; r++) {
+              if ((j * P * R + p * R + r) % 33 == 0) {
+                b_cords.push_back(CoOrdinate({j, p, r}));
+              }
+            }
+          }
+        }
+        right_tensor = new Tensor<float>(b_cords.begin(), b_cords.end());
+    }
+
+    void TearDown() override {
+        delete left_tensor;
+        delete right_tensor;
+    }
+
+    const int I = 10, P = 11, Q = 12, J = 13, R = 14;
+    Tensor<float> *left_tensor;
+    Tensor<float> *right_tensor;
+};
+
+TEST_F(FastccTensorMultiplyTest, SmallTensorMultiply) {
+    CoOrdinate left_contr({1});
+    CoOrdinate right_contr({1});
+
+    // Call fastcc_multiply method
+    ListTensor<float> result = this->left_tensor->fastcc_multiply<float>(*this->right_tensor, left_contr, right_contr);
+
+    // Check the dimensions of the result tensor
+    EXPECT_EQ(result.get_dimensionality(), 4);
+    Tensor<float> ground_truth(100);
+    for (int i = 0; i < I; i++) {
+        for (int j = 0; j < J; j++) {
+          for (int q = 0; q < Q; q++) {
+            for (int r = 0; r < R; r++) {
+              auto res_nnz = 0.0;
+              for (int p = 0; p < P; p++) {
+                auto left = (*this->left_tensor)[CoOrdinate({i, p, q})];
+                auto right = (*this->right_tensor)[CoOrdinate({j, p, r})];
+                res_nnz += left * right;
+              }
+              if (res_nnz != 0) {
+                NNZ<float> nnz(res_nnz, CoOrdinate({i, q, j, r}));
+                ground_truth.get_nonzeros().push_back(nnz);
+              }
+            }
+          }
+        }
+    }
+    //std::cout<<"ground truth nnz count: "<<ground_truth.get_size()<<std::endl;
+    EXPECT_EQ(result.compute_nnz_count(), ground_truth.get_size());
+
+    ground_truth._infer_shape();
+    ground_truth._infer_dimensionality();
+    ground_truth.sort_nnz();
+    Tensor<float> result_tensor = result.to_tensor();
+    result_tensor._infer_shape();
+    result_tensor._infer_dimensionality();
+    result_tensor.write("result.tns");
+    ground_truth.write("ground_truth.tns");
+    result_tensor.sort_nnz();
+    EXPECT_EQ(result_tensor, ground_truth);
 }

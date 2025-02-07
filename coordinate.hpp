@@ -527,7 +527,7 @@ public:
       this->coords.push_back(coords[i]);
     }
     for (auto &cord : this->coords) {
-      mybits <<= (sizeof(int) * 8);
+      mybits <<= (sizeof(int) * 8); // 8 times because shift amount is in bits but sizeof is bytes
       mybits |= std::bitset<BITWIDTH>(cord);
     }
   }
@@ -549,8 +549,9 @@ public:
   }
   std::string to_string() const;
   void write(std::string filename) const;
-  BoundedCoordinate get_bounded(int *bounds) const {
-    return BoundedCoordinate((int *)coords.data(), bounds, coords.size());
+  BoundedCoordinate get_bounded() const {
+      assert(this->coords.size() == this->max_indices.size());
+    return BoundedCoordinate((int *)coords.data(), (int*)max_indices.data(), coords.size());
   }
   BoundedCoordinateP2 get_bounded_p2(int *bounds) const {
     return BoundedCoordinateP2((int *)coords.data(), bounds, coords.size());
@@ -687,19 +688,14 @@ public:
   std::bitset<BITWIDTH> get_bits() const { return mybits; }
   bool operator==(const CoOrdinate &other) const {
     return mybits == other.mybits;
-    // if (this->get_dimensionality() != other.get_dimensionality()) {
-    //   return false;
-    // }
-
-    // for (int i = 0; i < this->get_dimensionality(); i++) {
-    //   if (coords[i] != other.coords[i]) {
-    //     return false;
-    //   }
-    // }
-    // return true;
   }
   bool operator<(const CoOrdinate &other) const {
-    return mybits.to_ullong() < other.mybits.to_ullong();
+    for (int i = BITWIDTH - 1; i >= 0; i--) {
+      if (mybits[i] ^ other.mybits[i]) {
+        return other.mybits[i];
+      }
+    }
+    return false;
   }
   uint64_t linearize() const {
     if (get_shape().size() == 0) {
