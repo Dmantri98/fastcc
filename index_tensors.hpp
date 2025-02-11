@@ -693,112 +693,40 @@ public:
   }
 };
 
-template <class DT> class OutputTensorHashMap3D {
+template <class DT> class InputTensorMap3D {
+#define DNE uint64_t(-1)
 private:
-  using lowest_map = ankerl::unordered_dense::map<uint64_t, DT>;
-  using middle_map = ankerl::unordered_dense::map<uint64_t, lowest_map>;
-  std::forward_list<std::pair<uint64_t, middle_map>> nonzeros;
-  lowest_map *current_lowest = nullptr;
-
+  using lowest_type = std::vector<std::pair<uint64_t, DT>>;
+  using middle_type = ankerl::unordered_dense::map<uint64_t, lowest_type>;
+  using outermost_type = middle_type*;
 public:
-  bool is_same_row(BoundedCoordinate &left_ext) {
-    uint64_t key = left_ext.as_bigint();
-
-    if (this->nonzeros.empty())
-      return true;
-    if (this->nonzeros.front().first == key)
-      return true;
-    return false;
-  }
-  void add_row(const BoundedCoordinate &left_ext) {
-    uint64_t key = left_ext.as_bigint();
-    nonzeros.push_front({key, {}});
-  }
-  void move_sliceptr(const BoundedCoordinate &left_external_cord,
-                     const BoundedCoordinate &batch_cord,
-                     size_t size_hint = 0) {
-    // assumes you're talking about current row. it won't deduplicate across
-    // rows
-    uint64_t left_external = left_external_cord.as_bigint();
-    uint64_t batch = batch_cord.as_bigint();
-    assert(!this->nonzeros.empty());
-    assert(this->nonzeros.front().first ==
-           left_external); // TODO: can remove before flight.
-    middle_map &middle_slice = nonzeros.front().second;
-    auto lowest_iter = middle_slice.find(batch);
-    if (lowest_iter == middle_slice.end()) {
-      // middle_slice[batch] = {};
-      // middle_slice[batch] = lowest_map(size_hint* 2);
+  outermost_type indexed_tensor;
+  // Pass in max outer value as 1 if it's a degenerate dimension.
+  InputTensorMap3D(Tensor<DT>& base, CoOrdinate outermost, CoOrdinate middle, CoOrdinate lowest, uint64_t max_outermost_val){
+    indexed_tensor = (outermost_type)calloc(max_outermost_val, sizeof(middle_type));
+    if(outermost.get_dimensionality() == 0){
+      assert(max_outermost_val == 1);
     }
-    current_lowest = &middle_slice[batch];
-    // if(size_hint > 10000) current_lowest->reserve(10000);
-    // current_lowest->reserve(size_hint);
-  }
-  void update_last_row(const BoundedCoordinate &right_cord, DT data) {
-    // assumes we're in the correct first and middle slice, else no
-    // deduplication.
-    uint64_t right = right_cord.as_bigint();
-    auto col_entry = current_lowest->find(right);
-    if (col_entry != current_lowest->end()) {
-      col_entry->second += data;
-      // col_entry.value() += data;
-    } else {
-      (*current_lowest)[right] = data;
-    }
-  }
-
-  CompactTensor<DT> drain(BoundedCoordinate &sample_batch,
-                          BoundedCoordinate &sample_left,
-                          BoundedCoordinate &sample_right) {
-    CompactTensor<DT> result(this->get_nnz_count(),
-                             sample_batch.get_dimensionality() +
-                                 sample_left.get_dimensionality() +
-                                 sample_right.get_dimensionality());
-    this->drain_into(result, sample_batch, sample_left, sample_right);
-
-    return result;
-  }
-  template<class SomeTensor> void drain_into(SomeTensor &result, BoundedCoordinate &sample_batch,
-                  BoundedCoordinate &sample_left,
-                  BoundedCoordinate &sample_right) {
-    for (auto &first_slice : nonzeros) {
-      // CoOrdinate leftex = BoundedCoordinate(first_slice.first,
-      // sample_left).as_coordinate();
-      for (auto &second_slice : first_slice.second) {
-        // CoOrdinate batch = BoundedCoordinate(second_slice.first,
-        // sample_batch).as_coordinate();
-        for (auto &nnz : second_slice.second) {
-          // CoOrdinate rightex = BoundedCoordinate(nnz.first,
-          // sample_right).as_coordinate();
-          CompactCordinate this_cord = CompactCordinate(
-              second_slice.first, sample_batch, first_slice.first, sample_left,
-              nnz.first, sample_right);
-          result.push_nnz(nnz.second, this_cord);
-        }
+    for(auto &nnz : base){
+      uint64_t outer_index = 0;
+      if(outermost.get_dimensionality() > 0){
+        outer_index = nnz.get_coords().gather_linearize(outermost);
+      }
+      uint64_t middle_index = DNE;
+      if(middle.get_dimensionality() > 0){
+        middle_index = nnz.get_coords().gather_linearize(middle);
+      }
+      uint64_t lowest_index = DNE;
+      if(lowest.get_dimensionality() > 0){
+        lowest_index = nnz.get_coords().gather_linearize(lowest);
+      }
+      middle_type &middle_slice = indexed_tensor[outer_index];
+      auto lowest_iter = middle_slice.find(middle_index);
+      if(lowest_iter != middle_slice.end()){
+        lowest_iter->second.push_back({lowest_index, nnz.get_data()});
+      } else {
+        middle_slice[middle_index] = {{lowest_index, nnz.get_data()}};
       }
     }
-  }
-  std::unordered_map<int, int> get_lowest_level_histogram() {
-    std::unordered_map<int, int> result;
-    for (auto &first_slice : nonzeros) {
-      for (auto &second_slice : first_slice.second) {
-        int sizeof_thistable = second_slice.second.size();
-        auto maybe_itr = result.find(sizeof_thistable);
-        if (maybe_itr == result.end())
-          result[sizeof_thistable] = 1;
-        else
-          result[sizeof_thistable] += 1;
-      }
-    }
-    return result;
-  }
-  int get_nnz_count() {
-    int count = 0;
-    for (auto &top_slice : nonzeros) {
-      for (auto &middle_slice : top_slice.second) {
-        count += middle_slice.second.size();
-      }
-    }
-    return count;
   }
 };
