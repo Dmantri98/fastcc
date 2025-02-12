@@ -695,17 +695,19 @@ public:
 
 template <class DT> class InputTensorMap3D {
 #define DNE uint64_t(-1)
-private:
+public:
   using lowest_type = std::vector<std::pair<uint64_t, DT>>;
   using middle_type = ankerl::unordered_dense::map<uint64_t, lowest_type>;
   using outermost_type = middle_type*;
-public:
   outermost_type indexed_tensor;
   // Pass in max outer value as 1 if it's a degenerate dimension.
   InputTensorMap3D(Tensor<DT>& base, CoOrdinate outermost, CoOrdinate middle, CoOrdinate lowest, uint64_t max_outermost_val){
     indexed_tensor = (outermost_type)calloc(max_outermost_val, sizeof(middle_type));
     if(outermost.get_dimensionality() == 0){
       assert(max_outermost_val == 1);
+    }
+    for(int _i = 0; _i < max_outermost_val; _i++){
+      indexed_tensor[_i] = middle_type();
     }
     for(auto &nnz : base){
       uint64_t outer_index = 0;

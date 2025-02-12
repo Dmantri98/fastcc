@@ -178,6 +178,52 @@ TEST_F(FastccTensorMultiplyTest, SmallTensorInOutMultiply) {
     EXPECT_EQ(result_tensor, ground_truth);
 }
 
+TEST_F(FastccTensorMultiplyTest, SmallTensorMultiply3DNobatch) {
+    CoOrdinate left_contr({1});
+    CoOrdinate left_external({0, 2});
+    CoOrdinate right_contr({1});
+    CoOrdinate right_external({0, 2});
+
+    // Call fastcc_multiply method
+    ListTensor<float> result = this->left_tensor->multiply_3d<float>(
+        *this->right_tensor, CoOrdinate({}), left_contr, left_external,
+        CoOrdinate({}), right_contr, right_external);
+
+    // Check the dimensions of the result tensor
+    EXPECT_EQ(result.get_dimensionality(), 4);
+    Tensor<float> ground_truth(100);
+    for (int i = 0; i < I; i++) {
+        for (int j = 0; j < J; j++) {
+          for (int q = 0; q < Q; q++) {
+            for (int r = 0; r < R; r++) {
+              auto res_nnz = 0.0;
+              for (int p = 0; p < P; p++) {
+                auto left = (*this->left_tensor)[CoOrdinate({i, p, q})];
+                auto right = (*this->right_tensor)[CoOrdinate({j, p, r})];
+                res_nnz += left * right;
+              }
+              if (res_nnz != 0) {
+                NNZ<float> nnz(res_nnz, CoOrdinate({i, q, j, r}));
+                ground_truth.get_nonzeros().push_back(nnz);
+              }
+            }
+          }
+        }
+    }
+    // std::cout<<"ground truth nnz count:
+    // "<<ground_truth.get_size()<<std::endl;
+    EXPECT_EQ(result.compute_nnz_count(), ground_truth.get_size());
+
+    ground_truth._infer_shape();
+    ground_truth._infer_dimensionality();
+    ground_truth.sort_nnz();
+    Tensor<float> result_tensor = result.to_tensor();
+    result_tensor._infer_shape();
+    result_tensor._infer_dimensionality();
+    result_tensor.sort_nnz();
+    EXPECT_EQ(result_tensor, ground_truth);
+}
+
 TEST_F(FastccTensorMultiplyTest, SmallTensorFastccMultiply) {
     CoOrdinate left_contr({1});
     CoOrdinate right_contr({1});

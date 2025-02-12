@@ -368,21 +368,20 @@ template <class RES, class RIGHT>
     BoundedCoordinate sample_batch =
         this->nonzeros[0].get_coords().gather(left_batch).get_bounded();
     BoundedCoordinate sample_rightex =
-        other->nonzeros[0].get_coords().gather(right_ex).get_bounded();
+        other.nonzeros[0].get_coords().gather(right_ex).get_bounded();
     BoundedCoordinate sample_leftex =
         this->nonzeros[0].get_coords().gather(left_ex).get_bounded();
     uint64_t batch_max = sample_batch.get_linear_bound();
-    if (batch_max == 0) {
+    if (batch_max == 1) {
       assert(left_batch.get_dimensionality() == 0);
       assert(right_batch.get_dimensionality() == 0);
-      batch_max = 1;
     } else {
       assert(left_batch.get_dimensionality() > 0);
       assert(right_batch.get_dimensionality() ==
              left_batch.get_dimensionality());
     }
     InputTensorMap3D<DT> left_indexed =
-        InputTensorMap3D<DT>(*this, left_batch, left_contr, left_ex, batch_max);
+        InputTensorMap3D<DT>(*this, left_batch, left_ex, left_contr, batch_max);
     InputTensorMap3D<RIGHT> right_indexed = InputTensorMap3D<RIGHT>(
         other, right_batch, right_contr, right_ex, batch_max);
     init_heaps(1);
@@ -395,18 +394,16 @@ template <class RES, class RIGHT>
                                   0);
 
     for (uint64_t batch_iter = 0; batch_iter < batch_max; batch_iter++) {
-      for (auto &left_slice_l : left_indexed.indexed_tensor[batch_iter]) {
-        for (auto &left_slice_c : left_slice_l.second) {
+      for (auto &left_slice_l : left_indexed.indexed_tensor[batch_iter]) { //left_slice_l is type of key value pair of hashmap
+        for (auto &left_slice_c : left_slice_l.second) { //left_slice_c is type of pair of c and data nnz (iterator of vector)
           auto right_iter_r =
               right_indexed.indexed_tensor[batch_iter].find(left_slice_c.first);
           if (right_iter_r == right_indexed.indexed_tensor[batch_iter].end()) {
             continue;
           }
-          for (auto &left_nnz : left_slice_c.second) {
             for (auto &right_nnz : right_iter_r->second) {
-              workspace[right_nnz.first] += left_nnz.second * right_nnz.second;
+              workspace[right_nnz.first] += left_slice_c.second * right_nnz.second;
             }
-          }
         }
         // delinearize b, l, r and put data.
         for (uint64_t ws_iter = 0; ws_iter < sample_rightex.get_linear_bound();
@@ -419,6 +416,7 @@ template <class RES, class RIGHT>
             result_tensor.push_nnz(workspace[ws_iter], res_cord);
           }
         }
+        memset(workspace, 0, sample_rightex.get_linear_bound() * sizeof(RES));
       }
     }
     return result_tensor;
