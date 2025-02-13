@@ -204,7 +204,7 @@ template <class RES, class RIGHT>
     tf::Executor executor(num_workers);
 
     TileIndexedTensor<DT>* left_indexed = nullptr;
-    TileIndexedTensor<DT>* right_indexed = nullptr;
+    TileIndexedTensor<DT>* right_indexed = nullptr; //TODO change to RIGHT
     omp_set_nested(1);
 #pragma omp parallel num_threads(2)
     {
@@ -212,14 +212,14 @@ template <class RES, class RIGHT>
             left_indexed = new TileIndexedTensor<DT>(*this, left_contr, tile_size);
         }
         else{
-            right_indexed = new TileIndexedTensor<DT>(other, right_contr, tile_size);
+            right_indexed = new TileIndexedTensor<DT>(other, right_contr, tile_size); //TODO same as above
         }
 
     }
     uint64_t left_inner_max = left_indexed->tile_size;
     uint64_t right_inner_max = right_indexed->tile_size;
 
-    std::vector<TileAccumulatorDense<DT>> thread_local_accumulators;
+    std::vector<TileAccumulatorDense<DT>> thread_local_accumulators; //TODO change to RES
 
     ListTensor<RES>* thread_local_results = (ListTensor<RES>*) malloc(num_workers * sizeof(ListTensor<RES>));
     for (int _iter = 0; _iter < num_workers; _iter++) {
@@ -247,7 +247,7 @@ template <class RES, class RIGHT>
                 for (auto &right_ev : right_entry->second) {
                   uint64_t co_ordinate =
                       left_ev.first * right_inner_max + right_ev.first;
-                  myacc.update(co_ordinate, left_ev.second * right_ev.second);
+                  myacc.update(co_ordinate, left_ev.second * right_ev.second); //TODO change the * to an overload on DT and RIGHT template types
                 }
               }
             }
@@ -379,6 +379,15 @@ template <class RES, class RIGHT>
       assert(left_batch.get_dimensionality() > 0);
       assert(right_batch.get_dimensionality() ==
              left_batch.get_dimensionality());
+    }
+    if (left_contr.get_dimensionality() != 0) {
+      assert(this->get_nonzeros()[0]
+                 .get_coords()
+                 .gather(left_contr)
+                 .get_linearized_max() == other.get_nonzeros()[0]
+                                              .get_coords()
+                                              .gather(right_contr)
+                                              .get_linearized_max());
     }
     InputTensorMap3D<DT> left_indexed =
         InputTensorMap3D<DT>(*this, left_batch, left_ex, left_contr, batch_max);

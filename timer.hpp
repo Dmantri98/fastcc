@@ -62,7 +62,7 @@ class ManagedHeap{
             }
             this->base = 0;
         }
-        ManagedHeap(): ManagedHeap(((uint64_t)(1))<<36){}
+        ManagedHeap(): ManagedHeap(((uint64_t)(1))<<29){}
         ManagedHeap(const ManagedHeap&) = delete;
         ~ManagedHeap(){
             free(ptr);
