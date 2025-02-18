@@ -352,7 +352,6 @@ template <class RES, class RIGHT>
     return result_tensor;
   }
 
-  // ASSUME right_ex is not empty, TODO handle empty case
   // ASSUMEs batch indices have same shape in both tensors.
   template <class RES, class RIGHT>
   ListTensor<RES> multiply_3d(Tensor<RIGHT> &other, CoOrdinate left_batch,
@@ -410,9 +409,11 @@ template <class RES, class RIGHT>
           if (right_iter_r == right_indexed.indexed_tensor[batch_iter].end()) {
             continue;
           }
-            for (auto &right_nnz : right_iter_r->second) {
-              workspace[right_nnz.first] += left_slice_c.second * right_nnz.second;
-            }
+          for (auto &right_nnz : right_iter_r->second) {
+            auto ws_index =
+                right_nnz.first == uint64_t(-1) ? 0 : right_nnz.first;
+            workspace[ws_index] += left_slice_c.second * right_nnz.second;
+          }
         }
         // delinearize b, l, r and put data.
         for (uint64_t ws_iter = 0; ws_iter < sample_rightex.get_linear_bound();
