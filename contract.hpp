@@ -199,6 +199,7 @@ template <class RES, class RIGHT>
                                          .remove(right_contr)
                                          .get_bounded();
     int num_workers = std::thread::hardware_concurrency() / 2;
+    //int num_workers = 1;
     init_heaps(num_workers);
     tf::Taskflow taskflow;
     tf::Executor executor(num_workers);
@@ -422,7 +423,7 @@ template <class RES, class RIGHT>
             // put data
             CompactCordinate res_cord =
                 CompactCordinate(batch_iter, sample_batch, left_slice_l.first,
-                                 sample_leftex, ws_iter, sample_rightex);
+                                 sample_leftex, ws_iter, sample_rightex, 0);
             result_tensor.push_nnz(workspace[ws_iter], res_cord);
           }
         }
@@ -432,82 +433,108 @@ template <class RES, class RIGHT>
     return result_tensor;
   }
 
-  // This version has no batch indices
-  template <class RES, class RIGHT>
-  ListTensor<RES>
-  inner_outer_multiply(Tensor<RIGHT> &other, CoOrdinate left_contr,
-                       CoOrdinate right_contr) {
-    // for l
-    //    for coiter
-    //       for r
+template <class RES, class RIGHT>
+  ListTensor<RES> multiply_3d_parallel(Tensor<RIGHT> &other, CoOrdinate left_batch,
+                              CoOrdinate left_contr, CoOrdinate left_ex,
+                              CoOrdinate right_batch, CoOrdinate right_contr,
+                              CoOrdinate right_ex) {
+    // always run 4D loop structure, if the coordinates are empty then the
+    // iteration is a singleton.
+    // for b
+    //    for l
+    //       for c
+    //           for r
+    BoundedCoordinate sample_batch =
+        this->nonzeros[0].get_coords().gather(left_batch).get_bounded();
+    BoundedCoordinate sample_rightex =
+        other.nonzeros[0].get_coords().gather(right_ex).get_bounded();
+    BoundedCoordinate sample_leftex =
+        this->nonzeros[0].get_coords().gather(left_ex).get_bounded();
+    uint64_t batch_max = sample_batch.get_linear_bound();
+    if (batch_max == 1) {
+      assert(left_batch.get_dimensionality() == 0);
+      assert(right_batch.get_dimensionality() == 0);
+    } else {
+      assert(left_batch.get_dimensionality() > 0);
+      assert(right_batch.get_dimensionality() ==
+             left_batch.get_dimensionality());
+    }
+    if (left_contr.get_dimensionality() != 0) {
+      assert(this->get_nonzeros()[0]
+                 .get_coords()
+                 .gather(left_contr)
+                 .get_linearized_max() == other.get_nonzeros()[0]
+                                              .get_coords()
+                                              .gather(right_contr)
+                                              .get_linearized_max());
+    }
+    InputTensorMap3D<DT> left_indexed =
+        InputTensorMap3D<DT>(*this, left_batch, left_ex, left_contr, batch_max);
+    InputTensorMap3D<RIGHT> right_indexed = InputTensorMap3D<RIGHT>(
+        other, right_batch, right_contr, right_ex, batch_max);
+    int num_workers = std::thread::hardware_concurrency() / 2;
+    init_heaps(num_workers);
 
-    std::chrono::high_resolution_clock::time_point start, end;
-    start = std::chrono::high_resolution_clock::now();
-    // Make a vector with 0 to dimensionality - 1.
-    std::vector<int> all_indices = std::vector<int>(this->get_dimensionality());
-    std::iota(all_indices.begin(), all_indices.end(), 0);
-    CoOrdinate left_external = CoOrdinate(all_indices).remove(left_contr);
-    SmallIndexedTensor<DT> left_indexed =
-        SmallIndexedTensor<DT>(*this, left_external);
+    RES** workspaces = (RES**)malloc(num_workers * sizeof(RES*));
+    ListTensor<RES>* result_tensors = (ListTensor<RES>*)malloc(num_workers * sizeof(ListTensor<RES>));
+    for (int _titer = 0; _titer < num_workers; _titer++) {
+      workspaces[_titer] =
+          (RES *)calloc(sample_rightex.get_linear_bound(), sizeof(RES));
+      result_tensors[_titer] =
+          ListTensor<RES>(sample_batch.get_dimensionality() +
+                              sample_leftex.get_dimensionality() +
+                              sample_rightex.get_dimensionality(),
+                          _titer);
+    }
+    tf::Taskflow taskflow;
+    tf::Executor executor(num_workers);
 
-    SmallIndexedTensor<RIGHT> right_indexed =
-        SmallIndexedTensor<RIGHT>(other, right_contr);
-    BoundedCoordinate sample_left = this->nonzeros[0]
-                                        .get_coords()
-                                        .remove(left_contr)
-                                        .get_bounded();
-    BoundedCoordinate sample_right = other.nonzeros[0]
-                                         .get_coords()
-                                         .remove(right_contr)
-                                         .get_bounded();
-    end = std::chrono::high_resolution_clock::now();
-    double time_taken =
-        std::chrono::duration_cast<std::chrono::microseconds>(end - start)
-            .count();
-
-    start = std::chrono::high_resolution_clock::now();
-    OutputTensorHashMap2D<RES> result;
-    for (auto &left_slice : left_indexed) {
-      result.add_row(left_slice.first);
-      for (auto left_nnz : left_slice.second) {
-        auto right_slice = right_indexed.indexed_tensor.find(left_nnz.first);
-        if (right_slice != right_indexed.indexed_tensor.end()) {
-          // There is atleast one nnz matching
-          for (auto &right_nnz : right_slice->second) {
-            DT left_val = left_nnz.second;
-            RIGHT right_val = right_nnz.second;
-            RES outp;
-            if constexpr (std::is_same<DT, densevec>() &&
-                          std::is_same<RIGHT, densevec>() &&
-                          std::is_same<RES, densemat>()) {
-              outp = left_val.densevec::outer(right_val);
-            } else if constexpr (std::is_same<DT, densemat>() &&
-                                 std::is_same<RIGHT, densemat>() &&
-                                 std::is_same<RES, double>()) {
-              outp = left_val.mult_reduce(right_val);
-
-            } else {
-              outp = left_val * right_val;
+    for (uint64_t batch_iter = 0; batch_iter < batch_max; batch_iter++) {
+      for (auto &left_slice_l :
+           left_indexed
+               .indexed_tensor[batch_iter]) { // left_slice_l is type of key
+                                              // value pair of hashmap
+        taskflow.emplace([&, batch_iter, left_slice_l]() mutable {
+          int my_id = executor.this_worker_id();
+          for (auto &left_slice_c :
+               left_slice_l.second) { // left_slice_c is type of pair of c and
+                                      // data nnz (iterator of vector)
+            auto right_iter_r = right_indexed.indexed_tensor[batch_iter].find(
+                left_slice_c.first);
+            if (right_iter_r ==
+                right_indexed.indexed_tensor[batch_iter].end()) {
+              continue;
             }
-            result.update_last_row(right_nnz.first, outp);
+            for (auto &right_nnz : right_iter_r->second) {
+              auto ws_index =
+                  right_nnz.first == uint64_t(-1) ? 0 : right_nnz.first;
+              workspaces[my_id][ws_index] +=
+                  left_slice_c.second * right_nnz.second;
+            }
           }
-        }
+          // delinearize b, l, r and put data.
+          for (uint64_t ws_iter = 0;
+               ws_iter < sample_rightex.get_linear_bound(); ws_iter++) {
+            if (workspaces[my_id][ws_iter] != RES()) {
+              // put data
+              CompactCordinate res_cord =
+                  CompactCordinate(batch_iter, sample_batch, left_slice_l.first,
+                                   sample_leftex, ws_iter, sample_rightex, my_id);
+              result_tensors[my_id].push_nnz(workspaces[my_id][ws_iter],
+                                             res_cord);
+            }
+          }
+          memset(workspaces[my_id], 0,
+                 sample_rightex.get_linear_bound() * sizeof(RES));
+        });
       }
     }
-    end = std::chrono::high_resolution_clock::now();
-    time_taken =
-        std::chrono::duration_cast<std::chrono::microseconds>(end - start)
-            .count();
-    start = std::chrono::high_resolution_clock::now();
+    executor.run(taskflow).wait();
+    for (int iter = 1; iter < num_workers; iter++) {
+      result_tensors[0].concatenate(result_tensors[iter]);
+    }
 
-    ListTensor<RES> result_tensor;
-    result.drain_into(result_tensor, sample_left, sample_right);
-    end = std::chrono::high_resolution_clock::now();
-    time_taken =
-        std::chrono::duration_cast<std::chrono::microseconds>(end - start)
-            .count();
-
-    return result_tensor;
+    return result_tensors[0];
   }
 
 
@@ -563,6 +590,89 @@ template <class RES, class RIGHT>
   }
 
 };
+
+template <class LEFT>
+template <class RES, class RIGHT>
+ListTensor<RES>
+ListTensor<LEFT>::multiply_3d(ListTensor<RIGHT> &other, CoOrdinate left_batch,
+                              CoOrdinate left_contr, CoOrdinate left_ex,
+                              CoOrdinate right_batch, CoOrdinate right_contr,
+                              CoOrdinate right_ex) {
+  // always run 4D loop structure, if the coordinates are empty then the
+  // iteration is a singleton.
+  // for b
+  //    for l
+  //       for c
+  //           for r
+  BoundedCoordinate sample_batch =
+      this->nonzeros[0].get_coords().gather(left_batch).get_bounded();
+  BoundedCoordinate sample_rightex =
+      other.nonzeros[0].get_coords().gather(right_ex).get_bounded();
+  BoundedCoordinate sample_leftex =
+      this->nonzeros[0].get_coords().gather(left_ex).get_bounded();
+  uint64_t batch_max = sample_batch.get_linear_bound();
+  if (batch_max == 1) {
+    assert(left_batch.get_dimensionality() == 0);
+    assert(right_batch.get_dimensionality() == 0);
+  } else {
+    assert(left_batch.get_dimensionality() > 0);
+    assert(right_batch.get_dimensionality() == left_batch.get_dimensionality());
+  }
+  if (left_contr.get_dimensionality() != 0) {
+    assert(this->get_nonzeros()[0]
+               .get_coords()
+               .gather(left_contr)
+               .get_linearized_max() == other.get_nonzeros()[0]
+                                            .get_coords()
+                                            .gather(right_contr)
+                                            .get_linearized_max());
+  }
+  InputTensorMap3D<LEFT> left_indexed =
+      InputTensorMap3D<LEFT>(*this, left_batch, left_ex, left_contr, batch_max);
+  InputTensorMap3D<RIGHT> right_indexed = InputTensorMap3D<RIGHT>(
+      other, right_batch, right_contr, right_ex, batch_max);
+  init_heaps(1);
+
+  RES *workspace =
+      (RES *)calloc(sample_rightex.get_linear_bound(), sizeof(RES));
+  ListTensor<RES> result_tensor(sample_batch.get_dimensionality() +
+                                    sample_leftex.get_dimensionality() +
+                                    sample_rightex.get_dimensionality(),
+                                0);
+
+  for (uint64_t batch_iter = 0; batch_iter < batch_max; batch_iter++) {
+    for (auto &left_slice_l :
+         left_indexed.indexed_tensor[batch_iter]) { // left_slice_l is type of
+                                                    // key value pair of hashmap
+      for (auto &left_slice_c :
+           left_slice_l.second) { // left_slice_c is type of pair of c and data
+                                  // nnz (iterator of vector)
+        auto right_iter_r =
+            right_indexed.indexed_tensor[batch_iter].find(left_slice_c.first);
+        if (right_iter_r == right_indexed.indexed_tensor[batch_iter].end()) {
+          continue;
+        }
+        for (auto &right_nnz : right_iter_r->second) {
+          auto ws_index = right_nnz.first == uint64_t(-1) ? 0 : right_nnz.first;
+          workspace[ws_index] += left_slice_c.second * right_nnz.second;
+        }
+      }
+      // delinearize b, l, r and put data.
+      for (uint64_t ws_iter = 0; ws_iter < sample_rightex.get_linear_bound();
+           ws_iter++) {
+        if (workspace[ws_iter] != RES()) {
+          // put data
+          CompactCordinate res_cord =
+              CompactCordinate(batch_iter, sample_batch, left_slice_l.first,
+                               sample_leftex, ws_iter, sample_rightex);
+          result_tensor.push_nnz(workspace[ws_iter], res_cord);
+        }
+      }
+      memset(workspace, 0, sample_rightex.get_linear_bound() * sizeof(RES));
+    }
+  }
+  return result_tensor;
+}
 
 template <class DT> Tensor<DT> CompactTensor<DT>::to_tensor() {
   Tensor<DT> result;

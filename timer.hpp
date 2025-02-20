@@ -62,16 +62,19 @@ class ManagedHeap{
             }
             this->base = 0;
         }
-        ManagedHeap(): ManagedHeap(((uint64_t)(1))<<29){}
+        ManagedHeap(): ManagedHeap(((uint64_t)(1))<<30){}
         ManagedHeap(const ManagedHeap&) = delete;
         ~ManagedHeap(){
             free(ptr);
         }
         void* alloc(uint64_t requested_size){
             if(requested_size + base > size){
-                std::cerr << "Requested size "<<requested_size<<" is larger than the heap size " <<size << std::endl;
-                std::cerr << "Base is " << base << std::endl;
-                exit(1);
+                this->ptr = realloc(ptr, size + requested_size);
+                if(this->ptr == NULL){
+                    std::cerr << "Failed to re-allocate memory in the managed heap" << std::endl;
+                    exit(1);
+                }
+                this->size += requested_size;
             }
             void* ret = (void*)((char*)ptr + base);
             base += requested_size;

@@ -100,6 +100,11 @@ public:
       }
       return str;
   }
+  template<class RES, class OTHER>
+  ListTensor<RES> multiply_3d(ListTensor<OTHER>& other, CoOrdinate left_batch,
+                              CoOrdinate left_contr, CoOrdinate left_ex,
+                              CoOrdinate right_batch, CoOrdinate right_contr,
+                              CoOrdinate right_ex);
   Tensor<DT> to_tensor() {
       Tensor<DT> result;
       for (NNZNode<DT> *current = head; current != nullptr;

@@ -437,12 +437,12 @@ public:
   CompactCordinate(const CoOrdinate &cord);
   CompactCordinate(uint64_t batchint, BoundedCoordinate const &batch_sample,
                    uint64_t leftint, BoundedCoordinate const &left_sample,
-                   uint64_t rightint, BoundedCoordinate const &right_sample) {
+                   uint64_t rightint, BoundedCoordinate const &right_sample, int thread_id) {
     int dimensionality = batch_sample.get_dimensionality() +
                          left_sample.get_dimensionality() +
                          right_sample.get_dimensionality();
     this->dimensionality = dimensionality;
-    coords = (uint32_t *)calloc(dimensionality, sizeof(uint32_t));
+    coords = (uint32_t *)my_calloc(dimensionality, sizeof(uint32_t), thread_id);
     uint64_t linearized = batchint;
     if (linearized > 0) {
       for (int iter = batch_sample.get_dimensionality() - 1; iter >= 0;
