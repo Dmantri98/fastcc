@@ -2,10 +2,11 @@
 #define READ_HPP
 #include "contract.hpp"
 #include <fstream>
+#include <climits>
 #include <iostream>
 #include <string>
 
-template <> Tensor<float>::Tensor(std::string filename, bool has_header) {
+template <> FastccTensor<float>::FastccTensor(std::string filename, bool has_header) {
   std::cout << "Reading tensor from file: " << filename << std::endl;
   std::ifstream file(filename);
   std::string line;
@@ -47,15 +48,15 @@ template <> Tensor<float>::Tensor(std::string filename, bool has_header) {
   memcpy(this->shape, extents.data(), dimensionality * sizeof(int));
 
   /** TODO remove before flight **/
-  std::cout << "Tensor shape: ";
+  std::cout << "FastccTensor shape: ";
   for (int i = 0; i < dimensionality; i++) {
     std::cout << this->shape[i] << " ";
   }
   std::cout << std::endl;
-  std::cout << "Tensor nnz count: " << this->nonzeros.size() << std::endl;
+  std::cout << "FastccTensor nnz count: " << this->nonzeros.size() << std::endl;
 }
 
-template <> Tensor<double>::Tensor(std::string filename, bool has_header) {
+template <> FastccTensor<double>::FastccTensor(std::string filename, bool has_header) {
   std::cout << "Reading tensor from file: " << filename << std::endl;
   std::ifstream file(filename);
   std::string line;
@@ -97,17 +98,17 @@ template <> Tensor<double>::Tensor(std::string filename, bool has_header) {
   memcpy(this->shape, extents.data(), dimensionality * sizeof(int));
 
   /** TODO remove before flight **/
-  std::cout << "Tensor shape: ";
+  std::cout << "FastccTensor shape: ";
   for (int i = 0; i < dimensionality; i++) {
     std::cout << this->shape[i] << " ";
   }
   std::cout << std::endl;
-  std::cout << "Tensor nnz count: " << this->nonzeros.size() << std::endl;
+  std::cout << "FastccTensor nnz count: " << this->nonzeros.size() << std::endl;
 }
 
-template <> Tensor<densevec>::Tensor(std::string filename, bool has_header) {
+template <> FastccTensor<densevec>::FastccTensor(std::string filename, bool has_header) {
   std::ifstream file(filename);
-  Tensor<float> eltwise = Tensor<float>(filename, has_header);
+  FastccTensor<float> eltwise = FastccTensor<float>(filename, has_header);
   for (int base = 0; base < eltwise.get_nonzeros().size(); base++) {
     auto base_coords = eltwise.get_nonzeros()[base].get_coords();
     auto base_data = eltwise.get_nonzeros()[base].get_data();
@@ -131,10 +132,10 @@ template <> Tensor<densevec>::Tensor(std::string filename, bool has_header) {
   this->_infer_shape();
 }
 
-template <> Tensor<densemat>::Tensor(std::string filename, bool has_header) {
+template <> FastccTensor<densemat>::FastccTensor(std::string filename, bool has_header) {
   std::ifstream file(filename);
-  Tensor<float> eltwise = Tensor<float>(filename, has_header);
-  // Tensor<densevec> result = Tensor<densevec>(eltwise.get_size());
+  FastccTensor<float> eltwise = FastccTensor<float>(filename, has_header);
+  // FastccTensor<densevec> result = FastccTensor<densevec>(eltwise.get_size());
   for (int base = 0; base < eltwise.get_nonzeros().size(); base++) {
     auto base_coords = eltwise.get_nonzeros()[base].get_coords();
     auto base_data = eltwise.get_nonzeros()[base].get_data();
@@ -163,7 +164,7 @@ template <> Tensor<densemat>::Tensor(std::string filename, bool has_header) {
   this->_infer_shape();
 }
 
-template<class DENSE> void read_from_dump(Tensor<DENSE> &t, std::string filename) {
+template<class DENSE> void read_from_dump(FastccTensor<DENSE> &t, std::string filename) {
   // assume that there is a header with shape.
   std::ifstream file(filename);
   std::string line;
@@ -210,7 +211,7 @@ template<class DENSE> void read_from_dump(Tensor<DENSE> &t, std::string filename
   }
 }
 
-template <> void Tensor<double>::write(std::string filename) {
+template <> void FastccTensor<double>::write(std::string filename) {
   std::ofstream file(filename, std::ios_base::app);
   for (int i = 0; i < this->dimensionality; i++) {
     file << this->shape[i] << " ";
@@ -221,7 +222,7 @@ template <> void Tensor<double>::write(std::string filename) {
   }
   file.close();
 }
-template <> void Tensor<float>::write(std::string filename) {
+template <> void FastccTensor<float>::write(std::string filename) {
   std::ofstream file(filename, std::ios_base::app);
   for (int i = 0; i < this->dimensionality; i++) {
     file << this->shape[i] << " ";
@@ -232,7 +233,7 @@ template <> void Tensor<float>::write(std::string filename) {
   }
   file.close();
 }
-template <class DT> void Tensor<DT>::write(std::string filename) {
+template <class DT> void FastccTensor<DT>::write(std::string filename) {
   std::ofstream file(filename, std::ios_base::app);
   for (int i = 0; i < this->dimensionality; i++) {
     file << this->shape[i] << " ";

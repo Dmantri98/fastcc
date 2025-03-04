@@ -9,10 +9,10 @@ static float scaling_factor = 50.5;
 
 void run_guanine_experiments() {
   int tile_size = scaling_factor;
-  Tensor<double> teov = Tensor<double>("./caffeine/TEov.tns", true);
+  FastccTensor<double> teov = FastccTensor<double>("./caffeine/TEov.tns", true);
   teov._infer_dimensionality();
   teov._infer_shape();
-  Tensor<double> teoo = Tensor<double>("./caffeine/TEoo.tns", true);
+  FastccTensor<double> teoo = FastccTensor<double>("./caffeine/TEoo.tns", true);
   teoo._infer_dimensionality();
   teoo._infer_shape();
   if (fork() == 0) {
@@ -44,7 +44,7 @@ void run_guanine_experiments() {
     wait(&stat);
   }
   if (fork() == 0) {
-    Tensor<double> tevv = Tensor<double>("./caffeine/TEvv.tns", true);
+    FastccTensor<double> tevv = FastccTensor<double>("./caffeine/TEvv.tns", true);
     tevv._infer_dimensionality();
     tevv._infer_shape();
     std::cout << "Time for TEvv * TEoo " << std::endl;
@@ -75,7 +75,7 @@ void run_guanine_experiments() {
     wait(&stat);
   }
   if (fork() == 0) {
-    Tensor<double> tevv = Tensor<double>("./caffeine/TEvv.tns", true);
+    FastccTensor<double> tevv = FastccTensor<double>("./caffeine/TEvv.tns", true);
     tevv._infer_dimensionality();
     tevv._infer_shape();
     std::cout << "Time for TEvv * TEov " << std::endl;

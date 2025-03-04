@@ -21,7 +21,8 @@ FetchContent_MakeAvailable(googletest)
 message("Gtest include dirs: ${googletest_SOURCE_DIR}")
 # Specify the C++ standard
 set(CMAKE_CXX_STANDARD 14)
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -g -fopenmp")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -g -O3 -mtune=native -march=native -fopenmp")
+set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS}")
 
 add_subdirectory(${CMAKE_SOURCE_DIR}/unordered_dense)
 # Include GoogleTest directories

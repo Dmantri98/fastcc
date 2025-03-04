@@ -1,12 +1,13 @@
 #ifndef CONTRACT_HPP
 #define CONTRACT_HPP
 #include "coordinate.hpp"
-#include "taskflow.hpp"
+#include "taskflow/taskflow/taskflow.hpp"
 #include "timer.hpp"
 #include "types.hpp"
 #include "index_tensors.hpp"
 #include <algorithm>
-#include <ankerl/unordered_dense.h>
+//#include <ankerl/unordered_dense.h>
+#include "unordered_dense/include/ankerl/unordered_dense.h"
 #include <omp.h>
 #include <atomic>
 #include <chrono>
@@ -18,7 +19,7 @@
 #include <variant>
 #include <vector>
 
-template <class DT> class Tensor {
+template <class DT> class FastccTensor {
 private:
   std::vector<NNZ<DT>> nonzeros;
   int *shape;
@@ -29,7 +30,7 @@ public:
   using value_type = typename std::vector<NNZ<DT>>::value_type;
   iterator begin() { return nonzeros.begin(); }
   iterator end() { return nonzeros.end(); }
-  Tensor(std::string fname, bool);
+  FastccTensor(std::string fname, bool);
   double reduce() {
     double sum = 0;
     for (auto &nnz : nonzeros) {
@@ -47,7 +48,7 @@ public:
   }
   // Constructor for a tensor of given shape and number of non-zeros, fills
   // with random values and indices
-  Tensor(int size, int dimensionality, int *shape) {
+  FastccTensor(int size, int dimensionality, int *shape) {
     this->shape = shape;
     this->dimensionality = dimensionality;
     nonzeros.reserve(size);
@@ -63,7 +64,7 @@ public:
     return str;
   }
   // Make a tensor with just ones at given positions
-  template <class It> Tensor(It begin, It end) {
+  template <class It> FastccTensor(It begin, It end) {
     for (auto it = begin; it != end; it++) {
       if constexpr (std::is_class<DT>::value) {
         nonzeros.emplace_back(DT(), *it);
@@ -74,7 +75,7 @@ public:
     this->_infer_dimensionality();
     this->_infer_shape();
   }
-  Tensor(int size = 0) { nonzeros.reserve(size); }
+  FastccTensor(int size = 0) { nonzeros.reserve(size); }
   std::vector<NNZ<DT>> &get_nonzeros() { return nonzeros; }
   const NNZ<DT> &nnz_at(int index) const { return nonzeros[index]; }
   int get_size() const { return nonzeros.size(); }
@@ -124,7 +125,7 @@ public:
   }
 
   template <class Right>
-  std::pair<uint64_t, uint64_t> bound_output_nnz_inner_outer(Tensor<Right> &other,
+  std::pair<uint64_t, uint64_t> bound_output_nnz_inner_outer(FastccTensor<Right> &other,
                                                  CoOrdinate left_contr,
                                                  CoOrdinate right_contr) {
     // first compute number of FLOPs
@@ -158,7 +159,7 @@ public:
   }
 
   template <class Right>
-  std::pair<uint64_t, uint64_t> bound_output_nnz_outer_outer(Tensor<Right> &other,
+  std::pair<uint64_t, uint64_t> bound_output_nnz_outer_outer(FastccTensor<Right> &other,
                                                  CoOrdinate left_contr,
                                                  CoOrdinate right_contr) {
     // first compute number of FLOPs
@@ -180,7 +181,7 @@ public:
 
 template <class RES, class RIGHT>
   ListTensor<RES>
-  fastcc_multiply(Tensor<RIGHT> &other, CoOrdinate left_contr,
+  fastcc_multiply(FastccTensor<RIGHT> &other, CoOrdinate left_contr,
                                  CoOrdinate right_contr, int tile_size = 100) {
     // for l_T
     //   for r_T
@@ -229,6 +230,7 @@ template <class RES, class RIGHT>
       thread_local_results[_iter] = ListTensor<RES>(result_dimensionality, _iter);
     }
 
+
     for (int i = 0; i < left_indexed->num_tiles(); i++){
       for (int j = 0; j < right_indexed->num_tiles(); j++){
           auto &left_tile = left_indexed->indexed_tensor[i];
@@ -269,7 +271,7 @@ template <class RES, class RIGHT>
 
   template <class RES, class RIGHT>
   ListTensor<RES>
-  tile2d_outer_multiply(Tensor<RIGHT> &other, CoOrdinate left_contr,
+  tile2d_outer_multiply(FastccTensor<RIGHT> &other, CoOrdinate left_contr,
                        CoOrdinate right_contr, int tile_size = 100) {
     // for l_T
     //   for r_T
@@ -355,7 +357,7 @@ template <class RES, class RIGHT>
 
   // ASSUMEs batch indices have same shape in both tensors.
   template <class RES, class RIGHT>
-  ListTensor<RES> multiply_3d(Tensor<RIGHT> &other, CoOrdinate left_batch,
+  ListTensor<RES> multiply_3d(FastccTensor<RIGHT> &other, CoOrdinate left_batch,
                               CoOrdinate left_contr, CoOrdinate left_ex,
                               CoOrdinate right_batch, CoOrdinate right_contr,
                               CoOrdinate right_ex) {
@@ -434,7 +436,7 @@ template <class RES, class RIGHT>
   }
 
 template <class RES, class RIGHT>
-  ListTensor<RES> multiply_3d_parallel(Tensor<RIGHT> &other, CoOrdinate left_batch,
+  ListTensor<RES> multiply_3d_parallel(FastccTensor<RIGHT> &other, CoOrdinate left_batch,
                               CoOrdinate left_contr, CoOrdinate left_ex,
                               CoOrdinate right_batch, CoOrdinate right_contr,
                               CoOrdinate right_ex) {
@@ -573,7 +575,7 @@ template <class RES, class RIGHT>
       return a.get_coords() < b.get_coords();
     });
   }
-  bool operator==(const Tensor<DT> &other) const{
+  bool operator==(const FastccTensor<DT> &other) const{
       //EXPECTS SORTED TENSORS
     if (this->get_dimensionality() != other.get_dimensionality()) {
       return false;
@@ -674,8 +676,8 @@ ListTensor<LEFT>::multiply_3d(ListTensor<RIGHT> &other, CoOrdinate left_batch,
   return result_tensor;
 }
 
-template <class DT> Tensor<DT> CompactTensor<DT>::to_tensor() {
-  Tensor<DT> result;
+template <class DT> FastccTensor<DT> CompactTensor<DT>::to_tensor() {
+  FastccTensor<DT> result;
   for (int iter = 0; iter < num_nonzeros; iter++) {
     CompactNNZ<DT> *nnz = &nonzeros[iter];
     result.get_nonzeros().push_back(NNZ<DT>(

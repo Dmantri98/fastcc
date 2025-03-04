@@ -1,4 +1,4 @@
-#include <ankerl/unordered_dense.h>
+#include "unordered_dense/include/ankerl/unordered_dense.h"
 #include "coordinate.hpp"
 #include "timer.hpp"
 #include <omp.h>
@@ -21,7 +21,7 @@ public:
   }
 };
 
-template <class DT> class Tensor;
+template <class DT> class FastccTensor;
 template <class DT> class IndexedTensor;
 
 template <class DT> class NNZNode {
@@ -105,8 +105,8 @@ public:
                               CoOrdinate left_contr, CoOrdinate left_ex,
                               CoOrdinate right_batch, CoOrdinate right_contr,
                               CoOrdinate right_ex);
-  Tensor<DT> to_tensor() {
-      Tensor<DT> result;
+  FastccTensor<DT> to_tensor() {
+      FastccTensor<DT> result;
       for (NNZNode<DT> *current = head; current != nullptr;
            current = current->get_next()) {
           NNZ<DT> nnz = NNZ<DT>(current->get_nnz().get_data(),
@@ -153,7 +153,7 @@ public:
   }
   int get_reserved_count() { return num_nonzeros; }
   int get_nnz_count() { return iter; }
-  Tensor<DT> to_tensor();
+  FastccTensor<DT> to_tensor();
 };
 
 template <class DT> class NNZ {
@@ -232,7 +232,7 @@ public:
   iterator begin() { return indexed_tensor.begin(); }
   iterator end() { return indexed_tensor.end(); }
 
-  SmallIndexedTensor(Tensor<DT> &base_tensor, CoOrdinate index_coords) {
+  SmallIndexedTensor(FastccTensor<DT> &base_tensor, CoOrdinate index_coords) {
     //base_tensor._infer_shape();
     auto removed_shape = base_tensor.get_nonzeros()[0].get_coords().remove(index_coords).get_shape();
     for (auto &nnz : base_tensor) {
@@ -297,7 +297,7 @@ public:
 
   ~TileIndexedTensor() { }//make it leak, for now.
   TileIndexedTensor(){}
-  TileIndexedTensor(Tensor<DT> &base_tensor, CoOrdinate index_coords,
+  TileIndexedTensor(FastccTensor<DT> &base_tensor, CoOrdinate index_coords,
                     int tile_size)
       : tile_size(tile_size) {
     // Tile the dense space 0 to max_inner_val.
@@ -366,7 +366,7 @@ public:
   iterator begin() { return indexed_tensor.begin(); }
   iterator end() { return indexed_tensor.end(); }
 
-  IndexedTensor(Tensor<DT> &base_tensor, CoOrdinate index_coords) {
+  IndexedTensor(FastccTensor<DT> &base_tensor, CoOrdinate index_coords) {
     base_tensor._infer_shape();
     shape = base_tensor.get_shape_ref();
     BoundedPosition filter_pos =
@@ -706,7 +706,7 @@ public:
   using outermost_type = middle_type*;
   outermost_type indexed_tensor;
   // Pass in max outer value as 1 if it's a degenerate dimension.
-  InputTensorMap3D(Tensor<DT>& base, CoOrdinate outermost, CoOrdinate middle, CoOrdinate lowest, uint64_t max_outermost_val){
+  InputTensorMap3D(FastccTensor<DT>& base, CoOrdinate outermost, CoOrdinate middle, CoOrdinate lowest, uint64_t max_outermost_val){
     indexed_tensor = (outermost_type)calloc(max_outermost_val, sizeof(middle_type));
     if(outermost.get_dimensionality() == 0){
       assert(max_outermost_val == 1);
