@@ -124,61 +124,6 @@ public:
     }
   }
 
-  template <class Right>
-  std::pair<uint64_t, uint64_t> bound_output_nnz_inner_outer(FastccTensor<Right> &other,
-                                                 CoOrdinate left_contr,
-                                                 CoOrdinate right_contr) {
-    // first compute number of FLOPs
-    std::vector<int> all_indices = std::vector<int>(this->get_dimensionality());
-    std::iota(all_indices.begin(), all_indices.end(), 0);
-    CoOrdinate left_external = CoOrdinate(all_indices).remove(left_contr);
-    SmallIndexedTensor<DT> left_indexed =
-        SmallIndexedTensor<DT>(*this, left_external);
-    SmallIndexedTensor<Right> right_indexed =
-        SmallIndexedTensor<Right>(other, right_contr);
-    uint64_t flop_count = 0;
-    uint64_t lower_bound = 0;
-    uint64_t upper_bound = 0;
-    for (auto &left_slice : left_indexed.indexed_tensor) {
-      uint64_t row_nnz_lb = 0;
-      uint64_t row_nnz_ub = 0;
-      for (auto &left_pair : left_slice.second) {
-        flop_count += right_indexed.row_size_of(left_pair.first);
-        row_nnz_lb += right_indexed.row_size_of(left_pair.first);
-        row_nnz_ub += right_indexed.row_size_of(left_pair.first);
-      }
-      row_nnz_lb = row_nnz_lb / left_slice.second.size() +
-                         (row_nnz_lb % left_slice.second.size() != 0);
-      row_nnz_ub = std::min(row_nnz_ub, right_indexed.get_linearization_bound());
-      upper_bound += row_nnz_ub;
-      lower_bound += row_nnz_lb;
-    }
-    // lower bound is F/NNZ_l
-    // upper bound is F
-    return {lower_bound, upper_bound};
-  }
-
-  template <class Right>
-  std::pair<uint64_t, uint64_t> bound_output_nnz_outer_outer(FastccTensor<Right> &other,
-                                                 CoOrdinate left_contr,
-                                                 CoOrdinate right_contr) {
-    // first compute number of FLOPs
-    SmallIndexedTensor<DT> left_indexed =
-        SmallIndexedTensor<DT>(*this, left_contr);
-    SmallIndexedTensor<Right> right_indexed =
-        SmallIndexedTensor<Right>(other, right_contr);
-    uint64_t lower_bound = 0;
-    uint64_t upper_bound = 0;
-    for (auto &left_slice : left_indexed.indexed_tensor) {
-      auto &right_slice = right_indexed.indexed_tensor[left_slice.first];
-      uint64_t this_size = left_slice.second.size() * right_slice.size();
-      upper_bound += this_size;
-      if (lower_bound < this_size)
-        lower_bound = this_size;
-    }
-    return {lower_bound, upper_bound};
-  }
-
 template <class RES, class RIGHT>
   ListTensor<RES>
   fastcc_multiply(FastccTensor<RIGHT> &other, CoOrdinate left_contr,
@@ -269,90 +214,14 @@ template <class RES, class RIGHT>
     return result_tensor;
   }
 
-  template <class RES, class RIGHT>
-  ListTensor<RES>
-  tile2d_outer_multiply(FastccTensor<RIGHT> &other, CoOrdinate left_contr,
-                       CoOrdinate right_contr, int tile_size = 100) {
-    // for l_T
-    //   for r_T
-    //      for c
-    //         for T_r
-    //             for T_l
-    int result_dimensionality =
-        this->get_dimensionality() + other.get_dimensionality() -
-        (left_contr.get_dimensionality() + right_contr.get_dimensionality());
-    BoundedCoordinate sample_left = this->nonzeros[0]
-                                        .get_coords()
-                                        .remove(left_contr)
-                                        .get_bounded(this->get_shape_ref());
-    BoundedCoordinate sample_right = other.nonzeros[0]
-                                         .get_coords()
-                                         .remove(right_contr)
-                                         .get_bounded(other.get_shape_ref());
-    std::cout << "Result dimensionality: " << result_dimensionality
-              << std::endl;
-    std::chrono::high_resolution_clock::time_point start, end;
-    start = std::chrono::high_resolution_clock::now();
-
-    TileIndexedTensor<DT> left_indexed =
-        TileIndexedTensor<DT>(*this, left_contr, tile_size);
-    uint64_t left_inner_max = left_indexed.tile_size;
-    TileIndexedTensor<RIGHT> right_indexed =
-        TileIndexedTensor<RIGHT>(other, right_contr, left_indexed.tile_size);
-    uint64_t right_inner_max = right_indexed.tile_size;
-
-    TileAccumulatorMap<RES> tile_accumulator(left_inner_max, right_inner_max);
-    end = std::chrono::high_resolution_clock::now();
-    double time_taken =
-        std::chrono::duration_cast<std::chrono::microseconds>(end - start)
-            .count();
-    std::cout << "Time taken to index: " << time_taken << std::endl;
-    ListTensor<RES> result_tensor(result_dimensionality);
-    Timer mytimer;
-
-    start = std::chrono::high_resolution_clock::now();
-
-    for (auto &left_tile : left_indexed.indexed_tensor) {
-      for (auto &right_tile : right_indexed.indexed_tensor) {
-        tile_accumulator.reset_accumulator(left_tile.first, right_tile.first);
-        for (const auto &left_entry : left_tile.second) {
-          auto right_entry =
-              right_tile.second.find(left_entry.first);
-          if (right_entry != right_tile.second.end()) {
-            for (auto &left_ev :
-                 left_entry.second) { // loop over (e_l, nnz_l): external
-                                      // left, nnz at that external left.
-              for (auto &right_ev : right_entry->second) {
-                tile_accumulator.update(left_ev.first * right_inner_max +
-                                            right_ev.first,
-                                        left_ev.second * right_ev.second);
-              }
-            }
-          }
-        }
-        // drain here.
-        mytimer.start_timer("drain");
-        tile_accumulator.drain_into(result_tensor, sample_left, sample_right);
-        mytimer.end_timer("drain");
-      }
+  ListTensor<DT> make_list_tensor() {
+      this->_infer_dimensionality();
+      this->_infer_shape();
+    ListTensor<DT> result(dimensionality);
+    for (auto &nnz : nonzeros) {
+      result.push_nnz(nnz.get_data(), nnz.get_coords());
     }
-    end = std::chrono::high_resolution_clock::now();
-    time_taken =
-        std::chrono::duration_cast<std::chrono::microseconds>(end - start)
-            .count();
-    std::cout << "Time taken to contract: " << time_taken << std::endl;
-    mytimer.print_all_times();
-
-    start = std::chrono::high_resolution_clock::now();
-
-    end = std::chrono::high_resolution_clock::now();
-    time_taken =
-        std::chrono::duration_cast<std::chrono::microseconds>(end - start)
-            .count();
-    std::cout << "Time taken to writeback: " << time_taken << std::endl;
-    std::cout << "Got " << result_tensor.compute_nnz_count() << " nonzeros"
-              << std::endl;
-    return result_tensor;
+    return result;
   }
 
   // ASSUMEs batch indices have same shape in both tensors.
@@ -597,22 +466,22 @@ template <class RES, class RIGHT>
 template <class LEFT>
 template <class RES, class RIGHT>
 ListTensor<RES>
-ListTensor<LEFT>::multiply_3d(ListTensor<RIGHT> &other, CoOrdinate left_batch,
-                              CoOrdinate left_contr, CoOrdinate left_ex,
-                              CoOrdinate right_batch, CoOrdinate right_contr,
-                              CoOrdinate right_ex) {
+ListTensor<LEFT>::multiply_3d(ListTensor<RIGHT> &other, BoundedPosition left_batch,
+                              BoundedPosition left_contr, BoundedPosition left_ex,
+                              BoundedPosition right_batch, BoundedPosition right_contr,
+                              BoundedPosition right_ex) {
   // always run 4D loop structure, if the coordinates are empty then the
   // iteration is a singleton.
   // for b
   //    for l
   //       for c
   //           for r
-  BoundedCoordinate sample_batch =
-      this->nonzeros[0].get_coords().gather(left_batch).get_bounded();
-  BoundedCoordinate sample_rightex =
-      other.nonzeros[0].get_coords().gather(right_ex).get_bounded();
-  BoundedCoordinate sample_leftex =
-      this->nonzeros[0].get_coords().gather(left_ex).get_bounded();
+
+    BoundedCoordinate this_sample_cord = this->get_cord_at(0).get_bounded(this->get_shape());
+    BoundedCoordinate other_sample_cord = other.get_cord_at(0).get_bounded(other.get_shape());
+  BoundedCoordinate sample_batch = this_sample_cord.gather(left_batch);
+  BoundedCoordinate sample_rightex = other_sample_cord.gather(right_ex);
+  BoundedCoordinate sample_leftex = this_sample_cord.gather(left_ex);
   uint64_t batch_max = sample_batch.get_linear_bound();
   if (batch_max == 1) {
     assert(left_batch.get_dimensionality() == 0);
@@ -622,13 +491,13 @@ ListTensor<LEFT>::multiply_3d(ListTensor<RIGHT> &other, CoOrdinate left_batch,
     assert(right_batch.get_dimensionality() == left_batch.get_dimensionality());
   }
   if (left_contr.get_dimensionality() != 0) {
-    assert(this->get_nonzeros()[0]
-               .get_coords()
+    assert(this->get_cord_at(0)
+                .get_bounded(this->get_shape())
                .gather(left_contr)
-               .get_linearized_max() == other.get_nonzeros()[0]
-                                            .get_coords()
+               .get_linear_bound() == other.get_cord_at(0)
+                                            .get_bounded(other.get_shape())
                                             .gather(right_contr)
-                                            .get_linearized_max());
+                                            .get_linear_bound());
   }
   InputTensorMap3D<LEFT> left_indexed =
       InputTensorMap3D<LEFT>(*this, left_batch, left_ex, left_contr, batch_max);
@@ -667,7 +536,7 @@ ListTensor<LEFT>::multiply_3d(ListTensor<RIGHT> &other, CoOrdinate left_batch,
           // put data
           CompactCordinate res_cord =
               CompactCordinate(batch_iter, sample_batch, left_slice_l.first,
-                               sample_leftex, ws_iter, sample_rightex);
+                               sample_leftex, ws_iter, sample_rightex, 0);
           result_tensor.push_nnz(workspace[ws_iter], res_cord);
         }
       }

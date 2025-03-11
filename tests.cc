@@ -277,6 +277,51 @@ class DLPNOBatchMultiplyTest : public ::testing::Test {
     FastccTensor<float> *right_tensor;
 };
 
+TEST_F(DLPNOBatchMultiplyTest, ListTensorBCEMultiply){
+    BoundedPosition left_batch({0});
+    BoundedPosition left_contr({2});
+    BoundedPosition left_external({1});
+    BoundedPosition right_batch({0});
+    BoundedPosition right_contr({2});
+    BoundedPosition right_external({1});
+    ListTensor<float> left_list_tensor = this->left_tensor->make_list_tensor();
+    left_list_tensor.set_shape(this->left_tensor->get_shape_ref());
+    ListTensor<float> right_list_tensor = this->right_tensor->make_list_tensor();
+    right_list_tensor.set_shape(this->right_tensor->get_shape_ref());
+    ListTensor<float> result = left_list_tensor.multiply_3d<float>(
+        right_list_tensor, left_batch, left_contr, left_external,
+        right_batch, right_contr, right_external);
+    EXPECT_EQ(result.get_dimensionality(), 3);
+    FastccTensor<float> ground_truth(100);
+    for (int b = 0; b < B; b++) {
+        for (int l = 0; l < L; l++) {
+            for (int r = 0; r < R; r++) {
+                auto res_nnz = 0.0;
+                for (int c = 0; c < C; c++) {
+                    auto left = (*this->left_tensor)[CoOrdinate({b, l, c})];
+                    auto right = (*this->right_tensor)[CoOrdinate({b, r, c})];
+                    res_nnz += left * right;
+                }
+                if (res_nnz != 0.0) {
+                    NNZ<float> nnz(res_nnz, CoOrdinate({b, l, r}));
+                    ground_truth.get_nonzeros().push_back(nnz);
+                }
+            }
+        }
+    }
+    EXPECT_EQ(result.compute_nnz_count(), ground_truth.get_size());
+    ground_truth._infer_shape();
+    ground_truth._infer_dimensionality();
+    ground_truth.sort_nnz();
+    FastccTensor<float> result_tensor = result.to_tensor();
+    result_tensor._infer_shape();
+    result_tensor._infer_dimensionality();
+    result_tensor.sort_nnz();
+    EXPECT_EQ(result_tensor, ground_truth);
+}
+
+
+
 
 TEST_F(DLPNOBatchMultiplyTest, BCEMultiply){
     CoOrdinate left_batch({0});
