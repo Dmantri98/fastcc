@@ -16,6 +16,6 @@ jobs:
       with:
         submodules: recursive
     - name: cmake
-      run: mkdir build; cd build; cmake .. -DCMAKE_BUILD_TYPE=Debug
+      run: mkdir build; cd build; cmake .. -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-g -fsanitize=undefined"
     - name: build tests
-      run: cd build; make; ./tests
+      run: cd build; make; gdb -ex=r --args ./tests
