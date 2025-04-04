@@ -18,4 +18,4 @@ jobs:
     - name: cmake
       run: mkdir build; cd build; cmake ..
     - name: build tests
-      run: cd build; make; ctest
+      run: cd build; make; ./tests
