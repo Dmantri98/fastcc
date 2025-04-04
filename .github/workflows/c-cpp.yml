@@ -13,9 +13,7 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
-    - name: configure
-      run: ./configure
-    - name: make
-      run: make
-    - name: make tests
-      run: ctest
+    - name: cmake
+      run: mkdir build; cd build; cmake ..
+    - name: build tests
+      run: make tests; ctest
