@@ -16,6 +16,6 @@ jobs:
       with:
         submodules: recursive
     - name: cmake
-      run: mkdir build; cd build; cmake ..
+      run: mkdir build; cd build; cmake .. -DCMAKE_BUILD_TYPE=Debug
     - name: build tests
       run: cd build; make; ./tests
