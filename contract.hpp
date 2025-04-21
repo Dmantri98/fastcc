@@ -405,6 +405,7 @@ template <class RES, class RIGHT>
                                   0);
 
     for (uint64_t batch_iter = 0; batch_iter < batch_max; batch_iter++) {
+        // TODO check for right_indexed[batch_iter] == empty
       for (auto &left_slice_l : left_indexed.indexed_tensor[batch_iter]) { //left_slice_l is type of key value pair of hashmap
         for (auto &left_slice_c : left_slice_l.second) { //left_slice_c is type of pair of c and data nnz (iterator of vector)
           auto right_iter_r =
