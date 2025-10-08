@@ -133,6 +133,10 @@ public:
                               BoundedPosition left_contr, BoundedPosition left_ex,
                               BoundedPosition right_batch, BoundedPosition right_contr,
                               BoundedPosition right_ex);
+
+  template<class RES, class OTHER>
+  ListTensor<RES> outer_product(ListTensor<OTHER>& other, BoundedPosition left_batch, BoundedPosition left_ex, BoundedPosition right_batch, BoundedPosition right_ex);
+
   FastccTensor<DT> to_tensor() {
       FastccTensor<DT> result;
       for (NNZNode<DT> *current = head; current != nullptr;
@@ -244,9 +248,8 @@ template <> void NNZ<double>::set_zero() { data = 0.0; }
 template <> void NNZ<float>::set_zero() { data = 0.0; }
 
 template <class DT> class SmallIndexedTensor {
-  using hashmap_vals =
-      ankerl::unordered_dense::map<uint64_t,
-                                   std::vector<std::pair<uint64_t, DT>>>;
+  using lowest_type = std::vector<std::pair<uint64_t, DT>>;
+  using hashmap_vals = ankerl::unordered_dense::map<uint64_t, lowest_type>;
   // using hashmap_vals =
   //     tsl::hopscotch_map<uint64_t, std::vector<std::pair<uint64_t, DT>>>;
 
@@ -261,20 +264,58 @@ public:
   iterator end() { return indexed_tensor.end(); }
 
   SmallIndexedTensor(FastccTensor<DT> &base_tensor, CoOrdinate index_coords) {
-    //base_tensor._infer_shape();
-    auto removed_shape = base_tensor.get_nonzeros()[0].get_coords().remove(index_coords).get_shape();
+    // base_tensor._infer_shape();
+    auto removed_shape = base_tensor.get_nonzeros()[0]
+                             .get_coords()
+                             .remove(index_coords)
+                             .get_shape();
     for (auto &nnz : base_tensor) {
       uint64_t index = nnz.get_coords().gather_linearize(index_coords);
-      uint64_t remaining = nnz.get_coords().remove_linearize(index_coords, removed_shape);
+      uint64_t remaining =
+          nnz.get_coords().remove_linearize(index_coords, removed_shape);
       if (remaining >= max_inner_val) {
-        max_inner_val = remaining;
+              max_inner_val = remaining;
       }
       auto it = indexed_tensor.find(index);
       if (it != indexed_tensor.end()) {
-        it->second.push_back({remaining, nnz.get_data()});
-        // it.value().push_back({remaining, nnz.get_data()});
+              it->second.push_back({remaining, nnz.get_data()});
+              // it.value().push_back({remaining, nnz.get_data()});
       } else {
-        indexed_tensor[index] = {{remaining, nnz.get_data()}};
+              indexed_tensor[index] = {{remaining, nnz.get_data()}};
+      }
+    }
+  }
+
+  SmallIndexedTensor(ListTensor<DT> &base, BoundedPosition index_coords) {
+    assert(base.get_shape() != nullptr);
+    assert(index_coords.get_dimensionality() > 0);
+    indexed_tensor.reserve(base.compute_nnz_count());
+    auto _shape = base.get_shape();
+    std::vector<int> removed_shape;
+    for (int i = 0; i < base.get_dimensionality(); i++) {
+      if (index_coords.has_position(i))
+              continue;
+      removed_shape.push_back(_shape[i]);
+    }
+    for (NNZNode<DT> *current = base.get_head(); current != nullptr;
+         current = current->get_next()) {
+      uint64_t outer_index = 0;
+      uint64_t inner_index = 0;
+      if (index_coords.get_dimensionality() > 0) {
+              outer_index = current->get_nnz().get_cord().gather_linearize(
+                  index_coords, base.get_shape());
+              inner_index = current->get_nnz().get_cord().remove_linearize(
+                  index_coords, removed_shape);
+      }
+      auto lowest_iter = indexed_tensor.find(outer_index);
+
+      if (lowest_iter != indexed_tensor.end()) {
+              lowest_iter->second.push_back(
+                  {inner_index, current->get_nnz().get_data()});
+      } else {
+              lowest_type new_lowest = {
+                  {inner_index, current->get_nnz().get_data()}};
+              indexed_tensor[outer_index] = new_lowest;
       }
     }
   }
@@ -420,7 +461,8 @@ public:
       }
     }
   }
-  
+
+ 
   DT get_valat(CoOrdinate index_coords, CoOrdinate rem_coords) {
     BoundedCoordinate remaining_coords = rem_coords.get_bounded();
     auto it = indexed_tensor.find(index_coords.get_bounded());

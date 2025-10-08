@@ -260,7 +260,22 @@ template <class RES, class RIGHT>
                                               .get_coords()
                                               .gather(right_contr)
                                               .get_linearized_max());
-    }
+    } else if(left_batch.get_dimensionality() > 0) {
+      assert(right_contr.get_dimensionality() == 0);
+      init_heaps(1);
+      ListTensor<DT> left = ListTensor<DT>(*this);
+      ListTensor<RIGHT> right = ListTensor<RIGHT>(other);
+      if (this->get_size() >= other.get_size()) {
+        // index right
+        return left.template outer_product<RES>(
+            right, BoundedPosition(left_batch), BoundedPosition(left_ex),
+            BoundedPosition(right_batch), BoundedPosition(right_ex));
+      } else {
+        return right.template outer_product<RES>(
+            left, BoundedPosition(right_batch), BoundedPosition(right_ex),
+            BoundedPosition(left_batch), BoundedPosition(left_ex));
+      }
+     }
     InputTensorMap3D<DT> left_indexed =
         InputTensorMap3D<DT>(*this, left_batch, left_ex, left_contr, batch_max);
     InputTensorMap3D<RIGHT> right_indexed = InputTensorMap3D<RIGHT>(
@@ -275,9 +290,14 @@ template <class RES, class RIGHT>
                                   0);
 
     for (uint64_t batch_iter = 0; batch_iter < batch_max; batch_iter++) {
-        // TODO check for right_indexed[batch_iter] == empty
-      for (auto &left_slice_l : left_indexed.indexed_tensor[batch_iter]) { //left_slice_l is type of key value pair of hashmap
-        for (auto &left_slice_c : left_slice_l.second) { //left_slice_c is type of pair of c and data nnz (iterator of vector)
+      // TODO check for right_indexed[batch_iter] == empty
+      for (auto &left_slice_l :
+           left_indexed
+               .indexed_tensor[batch_iter]) { // left_slice_l is type of key
+                                              // value pair of hashmap
+        for (auto &left_slice_c :
+             left_slice_l.second) { // left_slice_c is type of pair of c and
+                                    // data nnz (iterator of vector)
           auto right_iter_r =
               right_indexed.indexed_tensor[batch_iter].find(left_slice_c.first);
           if (right_iter_r == right_indexed.indexed_tensor[batch_iter].end()) {
@@ -499,6 +519,10 @@ ListTensor<LEFT>::multiply_3d(ListTensor<RIGHT> &other, BoundedPosition left_bat
                                             .get_bounded(other.get_shape())
                                             .gather(right_contr)
                                             .get_linear_bound());
+  } else if(left_batch.get_dimensionality() > 0) {
+    assert(right_contr.get_dimensionality() == 0);
+    return this->outer_product<RES>(other, left_batch, left_ex, right_batch,
+                                    right_ex);
   }
   InputTensorMap3D<LEFT> left_indexed =
       InputTensorMap3D<LEFT>(*this, left_batch, left_ex, left_contr, batch_max);
@@ -544,6 +568,61 @@ ListTensor<LEFT>::multiply_3d(ListTensor<RIGHT> &other, BoundedPosition left_bat
       memset(workspace, 0, sample_rightex.get_linear_bound() * sizeof(RES));
     }
   }
+  return result_tensor;
+}
+
+template <class LEFT>
+template <class RES, class RIGHT>
+ListTensor<RES> ListTensor<LEFT>::outer_product(ListTensor<RIGHT> &other,
+                                                BoundedPosition left_batch,
+                                                BoundedPosition left_ex,
+                                                BoundedPosition right_batch,
+                                                BoundedPosition right_ex) {
+  // there are no contraction indices, need to just deduplicate batch.
+  // for b
+  //    for l
+  //           for r
+
+  BoundedCoordinate this_sample_cord =
+      this->get_cord_at(0).get_bounded(this->get_shape());
+  BoundedCoordinate other_sample_cord =
+      other.get_cord_at(0).get_bounded(other.get_shape());
+  BoundedCoordinate sample_batch = this_sample_cord.gather(left_batch);
+  BoundedCoordinate sample_rightex = other_sample_cord.gather(right_ex);
+  BoundedCoordinate sample_leftex = this_sample_cord.gather(left_ex);
+  uint64_t batch_max = sample_batch.get_linear_bound();
+  assert(batch_max > 1);
+  assert(left_batch.get_dimensionality() > 0);
+  assert(right_batch.get_dimensionality() == left_batch.get_dimensionality());
+
+  SmallIndexedTensor<RIGHT> right_tensor =
+      SmallIndexedTensor<RIGHT>(other, right_batch);
+
+  ListTensor<RES> result_tensor(sample_batch.get_dimensionality() +
+                                    sample_leftex.get_dimensionality() +
+                                    sample_rightex.get_dimensionality(),
+                                0);
+  auto left_shape = this->get_shape();
+
+  for (NNZNode<LEFT> *current = this->get_head(); current != nullptr;
+       current = current->get_next()) {
+    uint64_t outer_index = 0;
+    uint64_t inner_index = 0;
+    outer_index =
+        current->get_nnz().get_cord().gather_linearize(left_batch, left_shape);
+    inner_index =
+        current->get_nnz().get_cord().gather_linearize(left_ex, left_shape);
+    auto right_iter = right_tensor.indexed_tensor.find(outer_index);
+    if (right_iter != right_tensor.indexed_tensor.end()) {
+      for (std::pair<uint64_t, RIGHT> &right_pair : right_iter->second) {
+        CompactCordinate res_cord = CompactCordinate(
+            outer_index, sample_batch, inner_index, sample_leftex,
+            right_pair.first, sample_rightex, 0);
+        result_tensor.push_nnz(current->get_nnz().get_data() * right_pair.second, res_cord);
+      }
+    }
+  }
+
   return result_tensor;
 }
 
