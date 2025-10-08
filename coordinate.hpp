@@ -38,9 +38,10 @@ public:
       positions[dimensions++] = *iter;
     }
   }
-  BoundedPosition(std::vector<int> positions) {
-    for (int i = 0; i < positions.size(); i++) {
-      this->positions[i] = positions[i];
+  BoundedPosition(std::initializer_list<int> const &positions) {
+      int i = 0;
+    for(auto pos: positions){
+      this->positions[i++] = pos;
     }
     dimensions = positions.size();
   }
@@ -537,6 +538,13 @@ public:
     // get 0 to D-1, all positions.
     for (int i = 0; i < dimensionality; i++) {
       coords.push_back(i);
+    }
+  }
+CoOrdinate(std::initializer_list<int> const &data) {
+    this->coords = data;
+    for (auto &cord : this->coords) {
+      mybits <<= (sizeof(int) * 8);
+      mybits |= std::bitset<BITWIDTH>(cord);
     }
   }
   CoOrdinate(std::vector<int> const &data,

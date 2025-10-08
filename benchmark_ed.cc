@@ -7,45 +7,34 @@
 #include <vector>
 static float scaling_factor = 50.5;
 
+void run_eq0(FastccTensor<double> &g0, FastccTensor<double> &g1,
+             FastccTensor<double> &c) {
+  // g0(u1, u2, k1) * c(i1, u1, a1) = I0(u2, k1, i1, a1)
+  // I0(u2, k1, i1, a1) * c(i2, u2, a2) = I1(k1, i1, a1, i2, a2)
+  // g1(i2, i1, k1) * I1(k1, i1, a1, i2, a2) = R(i2, i1, a1, a2)
 
-void run_eq0(FastccTensor<double> &g0, FastccTensor<double> &g1, FastccTensor<double> &c) {
-    // g0(u1, u2, k1) * c(i1, u1, a1) = I0(i1, u2, k1, a1)
-    // I0(i1, u2, k1, a1) * c(i2, u2, a2) = I1(i1, i2, k1, a1, a2)
-    // g1(i2, i1, k1) * I1(i1, i2, k1, a1, a2) = R(i2, i1, a1, a2)
-
-    int tile_size = 256;
-  g0._infer_dimensionality();
-  g0._infer_shape();
-  g1._infer_dimensionality();
-  g1._infer_shape();
-  c._infer_dimensionality();
-  c._infer_shape();
+  int tile_size = 256;
   if (fork() == 0) {
-      init_heaps(std::thread::hardware_concurrency());
-      ListTensor<double> lg1 = g1.make_list_tensor();
-      ListTensor<double> lg0 = g0.make_list_tensor();
-      ListTensor<double> lc = c.make_list_tensor();
+    init_heaps(std::thread::hardware_concurrency());
+    ListTensor<double> lg1 = ListTensor<double>(g1);
+    ListTensor<double> lg0 = ListTensor<double>(g0);
+    ListTensor<double> lc = ListTensor<double>(c);
     std::chrono::high_resolution_clock::time_point t1 =
         std::chrono::high_resolution_clock::now();
-    //ListTensor<double> i0 = lg0.multiply_3d<double>(
-    //    lc, CoOrdinate({0}), CoOrdinate({1}), tile_size);
-    //std::chrono::high_resolution_clock::time_point t2 =
-    //    std::chrono::high_resolution_clock::now();
-    //std::chrono::duration<double> time_span =
-    //    std::chrono::duration_cast<std::chrono::duration<double>>(t2 - t1);
-    //std::cout << "Time for fastcc multiply: " << time_span.count() << std::endl;
-    //std::cout << "result has " << result.run_through_nnz() << " nnzs"
-    //          << std::endl;
-    //t1 = std::chrono::high_resolution_clock::now();
-    //result = teov.multiply_3d_parallel<double>(
-    //    teov, CoOrdinate({}), CoOrdinate({2}), CoOrdinate({0, 1}),
-    //    CoOrdinate({}), CoOrdinate({2}), CoOrdinate({0, 1}));
-    //t2 = std::chrono::high_resolution_clock::now();
-    //time_span =
-    //    std::chrono::duration_cast<std::chrono::duration<double>>(t2 - t1);
-    //std::cout << "Time for 3d multiply: " << time_span.count() << std::endl;
-    //std::cout << "result has " << result.run_through_nnz() << " nnzs"
-    //          << std::endl;
+    ListTensor<double> int0 =
+        lg0.multiply_3d<double>(lc, {}, {0}, {1, 2}, {}, {1}, {0, 2});
+    ListTensor<double> int1 =
+        int0.multiply_3d<double>(lc, {}, {1}, {1, 2, 3}, {}, {1}, {0, 2});
+    ListTensor<double> result =
+        lg1.multiply_3d<double>(int1, {0, 1}, {}, {2}, {1, 3}, {0}, {2, 4});
+    std::chrono::high_resolution_clock::time_point t2 =
+        std::chrono::high_resolution_clock::now();
+
+    auto time_span =
+        std::chrono::duration_cast<std::chrono::duration<double>>(t2 - t1);
+    std::cout << "Time for 3d multiply: " << time_span.count() << std::endl;
+    std::cout << "result has " << result.run_through_nnz() << " nnzs"
+              << std::endl;
     exit(0);
   } else {
     int stat;
@@ -53,13 +42,113 @@ void run_eq0(FastccTensor<double> &g0, FastccTensor<double> &g1, FastccTensor<do
   }
 }
 
+void compare_permutation(FastccTensor<double> TA_result, FastccTensor<double> fastcc_result){
+    // TA_result is i, mu, k, a.
+    // ours is mu, k, i, a.
+    IndexedTensor<double> their = IndexedTensor<double>(TA_result, {1, 2, 0, 3});
+    IndexedTensor<double> ours = IndexedTensor<double>(fastcc_result, {0, 1, 2, 3});
+
+    if(their == ours){
+        std::cout<<"all entries from ours match theirs"<<std::endl;
+    }
+    if(ours == their){
+        std::cout<<"all entries from theirs match ours"<<std::endl;
+    }
+
+}
+
+
+
+void run_line3(FastccTensor<double> &g0, FastccTensor<double> &c, FastccTensor<double> &their_result) {
+  // g0(u1, u2, k1) * c(i1, u1, a1) = I0(u2, k1, i1, a1)
+
+  int tile_size = 256;
+  if (fork() == 0) {
+    init_heaps(std::thread::hardware_concurrency());
+    ListTensor<double> lg0 = ListTensor<double>(g0);
+    ListTensor<double> lc = ListTensor<double>(c);
+    std::chrono::high_resolution_clock::time_point t1 =
+        std::chrono::high_resolution_clock::now();
+    ListTensor<double> int0 =
+        lg0.multiply_3d<double>(lc, {}, {0}, {1, 2}, {}, {1}, {0, 2});
+    std::chrono::high_resolution_clock::time_point t2 =
+        std::chrono::high_resolution_clock::now();
+
+    auto time_span =
+        std::chrono::duration_cast<std::chrono::duration<double>>(t2 - t1);
+    std::cout << "Time for 3d multiply: " << time_span.count() << std::endl;
+    std::cout << "result has " << int0.run_through_nnz() << " nnzs"
+              << std::endl;
+    FastccTensor<double> result = int0.to_tensor();
+    result._infer_dimensionality();
+    result._infer_shape();
+    compare_permutation(their_result, result);
+    result.write("./result_line3.tns");
+    exit(0);
+  } else {
+    int stat;
+    wait(&stat);
+  }
+  //if (fork() == 0) {
+  //  std::chrono::high_resolution_clock::time_point t1 =
+  //      std::chrono::high_resolution_clock::now();
+  //  ListTensor<double> int0 =
+  //      g0.multiply_3d<double>(c, {}, {0}, {1, 2}, {}, {1}, {0, 2});
+  //  std::chrono::high_resolution_clock::time_point t2 =
+  //      std::chrono::high_resolution_clock::now();
+
+  //  auto time_span =
+  //      std::chrono::duration_cast<std::chrono::duration<double>>(t2 - t1);
+  //  std::cout << "Time for 3d multiply: " << time_span.count() << std::endl;
+  //  std::cout << "result has " << int0.run_through_nnz() << " nnzs"
+  //            << std::endl;
+  //  FastccTensor<double> result = int0.to_tensor();
+  //  result._infer_dimensionality();
+  //  result._infer_shape();
+  //  result.write("./result_fastcc.tns");
+  //  exit(0);
+  //} else {
+  //  int stat;
+  //  wait(&stat);
+  //}
+}
+
+void run_test_example(FastccTensor<double> &opq) {
+
+    // r(o,q,r) = i(o,p,q) * i(o,p,r)
+    opq._infer_dimensionality();
+    opq._infer_shape();
+    init_heaps(1);
+    ListTensor<double> opq_lt = ListTensor<double>(opq);
+    ListTensor<double> result =
+        opq_lt.multiply_3d<double>(opq_lt, {0, 1}, {}, {2}, {0, 1}, {}, {2});
+    FastccTensor<double> resultff = result.to_tensor();
+    resultff._infer_dimensionality();
+    resultff._infer_shape();
+    resultff.write("./result_fastcc.tns");
+}
+
 int main() {
 
-  FastccTensor<double> tevv = FastccTensor<double>("./TEvv.tns", true);
-  tevv._infer_dimensionality();
-  tevv._infer_shape();
-  FastccTensor<double> t844 = FastccTensor<double>("./op_left2.tns", true);
-  t844._infer_dimensionality();
-  t844._infer_shape();
-  run_eq0(tevv, tevv, t844);
+  FastccTensor<double> g = FastccTensor<double>("./G_m1_m2_k1.tns", false);
+  FastccTensor<double> c = FastccTensor<double>("./C_i1_m1_a1.tns", false);
+  g._infer_dimensionality();
+  g._infer_shape();
+  c._infer_dimensionality();
+  c._infer_shape();
+  FastccTensor<double> their_result = FastccTensor<double>("./I_i1_m2_k1_a1.tns", false);
+  their_result._infer_dimensionality();
+  their_result._infer_shape();
+  run_line3(g, c, their_result);
+  //g1._infer_dimensionality();
+  //g1._infer_shape();
+
+  //FastccTensor<double> C_o_p_q = FastccTensor<double>("./C_o_p_q.tns", false);
+  //run_test_example(C_o_p_q);
+
+  //FastccTensor<double> our_result = FastccTensor<double>("./result_line3.tns", true);
+  //our_result._infer_dimensionality();
+  //our_result._infer_shape();
+  //compare_permutation(their_result, our_result);
+  //run_test_example(opq);
 }

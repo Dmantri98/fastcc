@@ -409,7 +409,7 @@ public:
     }
     indexed_tensor.reserve(max_indexed_shape);
     for (auto &nnz : base_tensor) {
-      BoundedCoordinate full_coordinate = nnz.get_coords().get_bounded(shape);
+      BoundedCoordinate full_coordinate = nnz.get_coords().get_bounded();
       BoundedCoordinate index = full_coordinate.gather(filter_pos);
       BoundedCoordinate remaining = full_coordinate.remove(filter_pos);
       auto it = indexed_tensor.find(index);
@@ -476,7 +476,7 @@ public:
         }
       } else {
 #define FP_EQ(a, b) (fabs((a) - (b)) <= 5e-4)
-        return FP_EQ(ref.value()[0].second, entry.second[0].second);
+        return FP_EQ(ref->second[0].second, entry.second[0].second);
       }
     }
     return true;

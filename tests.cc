@@ -284,9 +284,9 @@ TEST_F(DLPNOBatchMultiplyTest, ListTensorBCEMultiply){
     BoundedPosition right_batch({0});
     BoundedPosition right_contr({2});
     BoundedPosition right_external({1});
-    ListTensor<float> left_list_tensor = this->left_tensor->make_list_tensor();
+    ListTensor<float> left_list_tensor = ListTensor<float>(*this->left_tensor);
     left_list_tensor.set_shape(this->left_tensor->get_shape_ref());
-    ListTensor<float> right_list_tensor = this->right_tensor->make_list_tensor();
+    ListTensor<float> right_list_tensor = ListTensor<float>(*this->right_tensor);
     right_list_tensor.set_shape(this->right_tensor->get_shape_ref());
     ListTensor<float> result = left_list_tensor.multiply_3d<float>(
         right_list_tensor, left_batch, left_contr, left_external,

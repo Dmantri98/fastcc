@@ -214,13 +214,14 @@ template <class RES, class RIGHT>
     return result_tensor;
   }
 
-  ListTensor<DT> make_list_tensor() {
+  operator ListTensor<DT>() {
       this->_infer_dimensionality();
       this->_infer_shape();
     ListTensor<DT> result(dimensionality);
     for (auto &nnz : nonzeros) {
       result.push_nnz(nnz.get_data(), nnz.get_coords());
     }
+    result.set_shape(this->get_shape_ref());
     return result;
   }
 
