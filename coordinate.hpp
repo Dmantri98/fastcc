@@ -565,6 +565,9 @@ CoOrdinate(std::initializer_list<int> const &data) {
   BoundedCoordinateP2 get_bounded_p2(int *bounds) const {
     return BoundedCoordinateP2((int *)coords.data(), bounds, coords.size());
   }
+  operator BoundedPosition(){
+      return BoundedPosition(coords.begin(), coords.end());
+  }
 
   // This is going to concatenate two coordinates
   CoOrdinate(CoOrdinate const &left, CoOrdinate const &right) {
@@ -964,6 +967,20 @@ CoOrdinate as_coordinate(int dimensions = 0) const {
       linearlized_cord += coords[positions.get_at(i)];
       if (i != positions.get_dimensionality() - 1) {
         linearlized_cord *= (full_shape[positions.get_at(i + 1)] + 1);
+      }
+    }
+    return linearlized_cord;
+  }
+  uint64_t remove_linearize(BoundedPosition &positions,
+                            std::vector<int> const &max_indices_after_remove) {
+    uint64_t linearlized_cord = 0;
+    int iter = 1;
+    for (int i = 0; i < this->get_dimensionality(); i++) {
+      if (!positions.has_position(i)) {
+        linearlized_cord += coords[i];
+        if (iter != max_indices_after_remove.size()) {
+          linearlized_cord *= (max_indices_after_remove[iter++] + 1);
+        }
       }
     }
     return linearlized_cord;
