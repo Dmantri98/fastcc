@@ -137,6 +137,9 @@ public:
   template<class RES, class OTHER>
   ListTensor<RES> outer_product(ListTensor<OTHER>& other, BoundedPosition left_batch, BoundedPosition left_ex, BoundedPosition right_batch, BoundedPosition right_ex);
 
+  template<class RES, class OTHER>
+  ListTensor<RES> fastcc_multiply(ListTensor<OTHER>& other, BoundedPosition left_contr, BoundedPosition right_contr, int tile_size=512);
+
   FastccTensor<DT> to_tensor() {
       FastccTensor<DT> result;
       for (NNZNode<DT> *current = head; current != nullptr;
@@ -366,6 +369,53 @@ public:
 
   ~TileIndexedTensor() { }//make it leak, for now.
   TileIndexedTensor(){}
+  TileIndexedTensor(ListTensor<DT> &base_tensor, BoundedPosition index_coords,
+                    int tile_size)
+      : tile_size(tile_size) {
+    // Tile the dense space 0 to max_inner_val.
+    if (this->tile_size == 0) {
+      this->tile_size = 1;
+    }
+    std::vector<int> removed_shape;
+    auto _shape = base_tensor.get_shape();
+    for (int i = 0; i < base_tensor.get_dimensionality(); i++) {
+      if (index_coords.has_position(i))
+              continue;
+      removed_shape.push_back(_shape[i]);
+    }
+    uint64_t span = 1;
+    for (auto &cord : removed_shape) {
+      span *= (cord + 1);
+    }
+    this->ntiles = (span / tile_size) + (span % tile_size != 0);
+    this->indexed_tensor = (middle_map *)calloc(this->ntiles, sizeof(middle_map));
+    for(int i = 0; i < this->ntiles; i++){
+        indexed_tensor[i] = middle_map();
+    }
+    int num_threads = 1;
+    //int num_threads = std::min((uint64_t)this->ntiles, (uint64_t)std::thread::hardware_concurrency()/8);
+    //if( num_threads == 0){
+    //    num_threads = 1;
+    //}
+//#pragma omp parallel num_threads(num_threads) shared(indexed_tensor)
+    for (NNZNode<DT> *current = base_tensor.get_head(); current != nullptr;
+         current = current->get_next()) {
+      uint64_t remaining = current->get_nnz().get_cord().remove_linearize(index_coords, removed_shape);
+      uint64_t tile = remaining / this->tile_size;
+      if (tile % num_threads != omp_get_thread_num())
+          continue;
+      uint64_t contraction_index = current->get_nnz().get_cord().gather_linearize(index_coords, base_tensor.get_shape());
+      uint64_t inner = remaining % this->tile_size;
+      DT data = current->get_nnz().get_data();
+      middle_map &middle_slice = indexed_tensor[tile];
+      auto inner_slice = middle_slice.find(contraction_index);
+      if (inner_slice != middle_slice.end()) {
+          inner_slice->second.push_back({inner, data});
+      } else {
+          middle_slice[contraction_index] = {{inner, data}};
+      }
+    }
+  }
   TileIndexedTensor(FastccTensor<DT> &base_tensor, CoOrdinate index_coords,
                     int tile_size)
       : tile_size(tile_size) {
@@ -422,6 +472,9 @@ public:
     return tile_index * tile_size + index_in_tile;
   }
   uint64_t num_tiles() { return this->ntiles; }
+  void destroy(){
+      free(this->indexed_tensor);
+  }
 };
 
 template <class DT> class IndexedTensor {

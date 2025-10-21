@@ -106,6 +106,11 @@ public:
     // Give an empty coordinate
     BoundedCoordinate(nullptr, nullptr, 0);
   }
+  void get_shape(int* some_coord){
+      for(int i = 0; i < dimensions; i++){
+          some_coord[i] = this->bounds[i];
+      }
+  }
   // Pass in a sample cordinate with the same shape as what you expect for
   // linearized. if you change the as_bigint method, this has to change.
   BoundedCoordinate(uint64_t bigint, BoundedCoordinate const &sample_cord) {
