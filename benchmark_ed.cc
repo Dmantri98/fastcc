@@ -25,15 +25,14 @@ void run_eq0(FastccTensor<double> &g0, FastccTensor<double> &g1,
     std::cout << "Made list tensors" << std::endl;
     std::chrono::high_resolution_clock::time_point t0 =
         std::chrono::high_resolution_clock::now();
-    ListTensor<double> int0 = lg0.fastcc_multiply<double>(lc, {0}, {1}, tile_size);
     std::chrono::high_resolution_clock::time_point t1 =
         std::chrono::high_resolution_clock::now();
     ListTensor<double> int0 =
         lg0.multiply_3d<double>(lc, {}, {0}, {1, 2}, {}, {1}, {0, 2});
     ListTensor<double> int1 =
-        int0.multiply_3d<double>(lc, {}, {1}, {1, 2, 3}, {}, {1}, {0, 2});
+        int0.multiply_3d<double>(lc, {}, {0}, {1, 2, 3}, {}, {1}, {0, 2});
     ListTensor<double> result =
-        lg1.multiply_3d<double>(int1, {0, 1}, {2}, {}, {1, 3}, {0}, {2, 4});
+        lg1.multiply_3d<double>(int1, {0, 1}, {2}, {}, {3, 1}, {0}, {2, 4});
     std::chrono::high_resolution_clock::time_point t2 =
         std::chrono::high_resolution_clock::now();
 
