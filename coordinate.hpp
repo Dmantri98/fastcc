@@ -45,14 +45,53 @@ public:
     }
     dimensions = positions.size();
   }
-  int get_dimensionality() { return dimensions; }
-  int get_at(int position) {
+  int get_dimensionality() const { return dimensions; }
+  int get_at(int position) const {
     assert(position < dimensions);
     return positions[position];
+  }
+  int get_index(int position) const{
+      return this->get_at(position);
   }
   bool has_position(int position) {
     return std::find(positions, positions + dimensions, position) !=
            positions + dimensions;
+  }
+  class BoundedPositionIterator {
+    int current = 0;
+    BoundedPosition const &parent;
+    public:
+    using iterator_category = std::input_iterator_tag;
+    using value_type = int;
+    using difference_type = std::ptrdiff_t;
+    using pointer = int*;
+    using reference = int&;
+    BoundedPositionIterator(BoundedPosition const &parent, int start) : parent(parent), current(start) {}
+    bool operator!=(const BoundedPositionIterator &other) const {
+        return current != other.current || parent.positions != other.parent.positions;
+    }
+    bool operator==(const BoundedPositionIterator &other) const {
+        return current == other.current && parent.positions == other.parent.positions;
+    }
+    void operator++() {
+        current++;
+    }
+    int operator*() const {
+        return parent.get_at(current);
+    }
+  };
+  BoundedPositionIterator begin() const {
+      return BoundedPositionIterator(*this, 0);
+  }
+  BoundedPositionIterator end() const {
+      return BoundedPositionIterator(*this, dimensions);
+  }
+  std::string to_string() const {
+    std::string str = "";
+    for (int i = 0; i < dimensions; i++) {
+      str += std::to_string(this->positions[i]) + " ";
+    }
+    return str;
   }
 };
 
@@ -644,7 +683,7 @@ CoOrdinate(std::initializer_list<int> const &data) {
     }
   }
 
-  CoOrdinate gather(CoOrdinate const &positions) const {
+  template<class CordType> CoOrdinate gather(CordType const &positions) const {
     // TODO remove before flight
     if (positions.get_dimensionality() > this->get_dimensionality()) {
       std::cout << "Error, trying to gather more dimensions than there are in "
@@ -656,7 +695,7 @@ CoOrdinate(std::initializer_list<int> const &data) {
     }
     assert(positions.get_dimensionality() <= this->get_dimensionality());
     // TODO remove before flight
-    for (auto &cord : positions) {
+    for (auto const &cord : positions) {
       if (cord >= this->get_dimensionality()) {
         std::cout << "Error, trying to gather a coordinate that doesn't exist"
                   << std::endl;
@@ -669,7 +708,7 @@ CoOrdinate(std::initializer_list<int> const &data) {
     std::vector<int> gathered_shape;
     std::vector<int> og_shape = this->get_shape();
     if (og_shape.size() > 0) {
-      for (auto &cord : positions) {
+      for (auto const &cord : positions) {
         gathered_shape.push_back(og_shape[cord]);
       }
     }
@@ -679,7 +718,8 @@ CoOrdinate(std::initializer_list<int> const &data) {
     return CoOrdinate(gathered, gathered_shape);
   }
 
-  CoOrdinate remove(CoOrdinate const &positions) {
+
+  template <class CordType> CoOrdinate remove(CordType const &positions) {
     std::vector<int> removed;
     std::vector<int> removed_shape;
     for (int i = 0; i < this->get_dimensionality(); i++) {
@@ -744,7 +784,7 @@ CoOrdinate(std::initializer_list<int> const &data) {
     return linearlized_cord;
   }
 
-  uint64_t gather_linearize(CoOrdinate const& positions){
+  template<class CordType> uint64_t gather_linearize(CordType const& positions){
     uint64_t linearlized_cord = 0;
     for (int i = 0; i < positions.get_dimensionality(); i++) {
       linearlized_cord += coords[positions.get_index(i)];
@@ -788,7 +828,7 @@ CoOrdinate(std::initializer_list<int> const &data) {
     return linearlized_cord;
 
   }
-  uint64_t remove_linearize(CoOrdinate const& positions, std::vector<int> const& max_indices_after_remove){
+  template<class CordType> uint64_t remove_linearize(CordType const& positions, std::vector<int> const& max_indices_after_remove){
     uint64_t linearlized_cord = 0;
     int iter = 1;
     for (int i = 0; i < this->get_dimensionality(); i++) {

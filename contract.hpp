@@ -106,6 +106,14 @@ public:
     }
     return shape;
   }
+  std::vector<int> get_shape(){
+    if (dimensionality == 42) {
+      this->_infer_dimensionality();
+      this->_infer_shape();
+    }
+    std::vector<int> shape_vec(shape, shape + dimensionality);
+    return shape_vec;
+  }
   void _infer_shape() {
     // TODO this is a mem-leak. Add a guard before allocation
     if (nonzeros.size() > 0) {
