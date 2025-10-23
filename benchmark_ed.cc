@@ -14,38 +14,61 @@ void run_eq0(FastccTensor<double> &g0, FastccTensor<double> &g1,
   // g1(i2, i1, k1) * I1(k1, i1, a1, i2, a2) = R(i2, i1, a1, a2)
 
   int tile_size = 512;
-  if (fork() == 0) {
-    init_heaps(1);
-    ListTensor<double> lg1 = ListTensor<double>(g1);
-    ListTensor<double> lg0 = ListTensor<double>(g0);
-    ListTensor<double> lc = ListTensor<double>(c);
-      g0.destroy();
-      g1.destroy();
-      c.destroy();
-    std::cout << "Made list tensors" << std::endl;
-    std::chrono::high_resolution_clock::time_point t0 =
-        std::chrono::high_resolution_clock::now();
-    std::chrono::high_resolution_clock::time_point t1 =
-        std::chrono::high_resolution_clock::now();
-    ListTensor<double> int0 =
-        lg0.multiply_3d<double>(lc, {}, {0}, {1, 2}, {}, {1}, {0, 2});
-    ListTensor<double> int1 =
-        int0.multiply_3d<double>(lc, {}, {0}, {1, 2, 3}, {}, {1}, {0, 2});
-    ListTensor<double> result =
-        lg1.multiply_3d<double>(int1, {0, 1}, {2}, {}, {3, 1}, {0}, {2, 4});
-    std::chrono::high_resolution_clock::time_point t2 =
-        std::chrono::high_resolution_clock::now();
-
-    auto time_span =
-        std::chrono::duration_cast<std::chrono::duration<double>>(t2 - t1);
-    std::cout << "Time for third multiply: " << time_span.count() << std::endl;
-    std::cout << "result has " << result.run_through_nnz() << " nnzs"
-              << std::endl;
-    exit(0);
-  } else {
-    int stat;
-    wait(&stat);
+  init_heaps(1);
+  GroupedTensor<GroupedTensor<ListTensor<double>>> gg0 =
+      GroupedTensor<GroupedTensor<ListTensor<double>>>(g1, BoundedPosition({0}),
+                                                       BoundedPosition({1}));
+  for (auto const &idx : gg0) {
+    std::cout << idx.first << std::endl;
+    for (auto const &jdx : idx.second) {
+      std::cout << jdx.first << ",";
+    }
+    std::cout<<std::endl;
   }
+  std::cout << std::endl;
+  //if (fork() == 0) {
+    //init_heaps(1);
+    //ListTensor<double> lg1 = ListTensor<double>(g1);
+    //ListTensor<double> lg0 = ListTensor<double>(g0);
+    //ListTensor<double> lc = ListTensor<double>(c);
+    //  g0.destroy();
+    //  g1.destroy();
+    //  c.destroy();
+    //std::cout << "Made list tensors" << std::endl;
+    //std::chrono::high_resolution_clock::time_point t0 =
+    //    std::chrono::high_resolution_clock::now();
+    //ListTensor<double> int0 =
+    //    lg0.multiply_3d<double>(lc, {}, {0}, {1, 2}, {}, {1}, {0, 2});
+    //std::chrono::high_resolution_clock::time_point t1 =
+    //    std::chrono::high_resolution_clock::now();
+    //auto time_span =
+    //    std::chrono::duration_cast<std::chrono::duration<double>>(t1 - t0);
+    //std::cout << "Time for first multiply: " << time_span.count() << std::endl;
+    //std::chrono::high_resolution_clock::time_point t2 =
+    //    std::chrono::high_resolution_clock::now();
+    //ListTensor<double> int1 =
+    //    int0.multiply_3d<double>(lc, {}, {0}, {1, 2, 3}, {}, {1}, {0, 2});
+    //std::chrono::high_resolution_clock::time_point t3 =
+    //    std::chrono::high_resolution_clock::now();
+    //time_span =
+    //    std::chrono::duration_cast<std::chrono::duration<double>>(t3 - t2);
+    //std::cout << "Time for second multiply: " << time_span.count() << std::endl;
+    //std::chrono::high_resolution_clock::time_point t4 =
+    //    std::chrono::high_resolution_clock::now();
+    //ListTensor<double> result =
+    //    lg1.multiply_3d<double>(int1, {0, 1}, {2}, {}, {3, 1}, {0}, {2, 4});
+    //std::chrono::high_resolution_clock::time_point t5 =
+    //    std::chrono::high_resolution_clock::now();
+    //time_span =
+    //    std::chrono::duration_cast<std::chrono::duration<double>>(t5 - t4);
+    //std::cout << "Time for third multiply: " << time_span.count() << std::endl;
+    //std::cout << "result has " << result.run_through_nnz() << " nnzs"
+    //          << std::endl;
+  //  exit(0);
+  //} else {
+  //  int stat;
+  //  wait(&stat);
+  //}
 }
 
 void compare_permutation(FastccTensor<double> TA_result, FastccTensor<double> fastcc_result){
