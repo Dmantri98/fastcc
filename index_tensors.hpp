@@ -48,6 +48,7 @@ template <class DT> class ListTensor {
   int* shape = nullptr;
 
 public:
+  using data_type = DT;
   ListTensor(int dimensionality = 0, int thread_id=0):dimensionality(dimensionality), thread_id(thread_id) {}
 
   void push_nnz(DT data, CompactCordinate cord) {
@@ -64,6 +65,9 @@ public:
         tail->set_next(new_node);
         tail = new_node;
     }
+  }
+  void push_nnz(NNZ<DT> &nnz) {
+    this->push_nnz(nnz.get_data(), CompactCordinate(nnz.get_coords()));
   }
   void set_shape(std::vector<int> &some_shape) {
     this->shape = new int[some_shape.size()];
@@ -896,3 +900,149 @@ public:
     }
   }
 };
+
+
+// This is composable, can make GroupedTensor<GroupedTensor<...>>
+template <class InnerTensorType> class GroupedTensor{
+    using group_map = ankerl::unordered_dense::map<uint64_t, InnerTensorType>;
+private:
+    group_map groups;
+    BoundedPosition group_coords;
+    std::vector<int> shape;
+public:
+    using data_type = typename InnerTensorType::data_type;
+    // this gets called only when the InnerTensorType is NOT GroupedTensor.
+    GroupedTensor(FastccTensor<typename InnerTensorType::data_type> &base, BoundedPosition group_coords): group_coords(group_coords){
+        // needs InnerTensorType to support push_nnz(NNZ<DT>&) and constructor with dimensionality and set_shape.
+        base._infer_dimensionality();
+        base._infer_shape();
+        uint64_t max_rows  = base.get_nonzeros()[0].get_coords().gather(group_coords).get_linearized_max();
+        auto inner_shape = base.get_nonzeros()[0].get_coords().remove(group_coords).get_shape();
+        groups.reserve(max_rows>>2);
+        for(auto &nnz : base){
+            uint64_t group_index = nnz.get_coords().gather_linearize(group_coords);
+            auto it = groups.find(group_index);
+            if(it != groups.end()){
+                it->second.push_nnz(nnz);
+            } else {
+                InnerTensorType new_inner(base.get_dimensionality() - group_coords.get_dimensionality());
+                new_inner.set_shape(inner_shape);
+                new_inner.push_nnz(nnz);
+                groups[group_index] = new_inner;
+            }
+        }
+        this->shape = base.get_shape();
+    }
+    template <typename... Args> GroupedTensor(FastccTensor<typename InnerTensorType::data_type> &base,
+                  BoundedPosition first_group_coords,
+                  Args... further_group_coords)
+        : group_coords(first_group_coords) {
+        // Make an empty first inner type
+        // iterate over nnz in base
+        // push_nnz recursively to the inner grouped tensor.
+        base._infer_dimensionality();
+        base._infer_shape();
+        uint64_t max_rows = base.get_nonzeros()[0]
+                                .get_coords()
+                                .gather(first_group_coords)
+                                .get_linearized_max();
+        auto inner_shape = base.get_nonzeros()[0]
+                               .get_coords()
+                               .remove(first_group_coords)
+                               .get_shape();
+        groups.reserve(max_rows >> 2);
+        for (auto &nnz : base) {
+            uint64_t group_index =
+                nnz.get_coords().gather_linearize(first_group_coords);
+            auto it = groups.find(group_index);
+            if (it != groups.end()) {
+                it->second.push_nnz(nnz, further_group_coords...);
+            } else {
+                InnerTensorType new_inner(
+                    nnz.get_coords().get_dimensionality() -
+                        first_group_coords.get_dimensionality(),
+                    further_group_coords...);
+                std::vector<int> inner_shape =
+                    nnz.get_coords().remove(first_group_coords).get_shape();
+                new_inner.set_shape(inner_shape);
+                new_inner.push_nnz(nnz, further_group_coords...);
+                groups.insert({group_index, new_inner});
+            }
+        }
+    }
+    GroupedTensor(int dimensionality, BoundedPosition group_coords): group_coords(group_coords){
+        this->shape = std::vector<int>(dimensionality, 0);
+    }
+    void set_shape(std::vector<int>& shape){
+        this->shape = shape;
+    }
+    void push_nnz(NNZ<typename InnerTensorType::data_type>& nnz){
+        uint64_t group_index = nnz.get_coords().gather_linearize(group_coords);
+        auto it = groups.find(group_index);
+        if(it != groups.end()){
+            it->second.push_nnz(nnz);
+        } else {
+            InnerTensorType new_inner(nnz.get_coords().get_dimensionality() - group_coords.get_dimensionality());
+            std::vector<int> inner_shape = nnz.get_coords().remove(group_coords).get_shape();
+            new_inner.set_shape(inner_shape);
+            new_inner.push_nnz(nnz);
+            groups[group_index] = new_inner;
+        }
+    }
+    template <typename... Args> void push_nnz(NNZ<typename InnerTensorType::data_type> &nnz,
+                  BoundedPosition first_group_coords,
+                  Args... further_group_coords) {
+        uint64_t group_index =
+            nnz.get_coords().gather_linearize(first_group_coords);
+        auto it = groups.find(group_index);
+        if (it != groups.end()) {
+            it->second.push_nnz(nnz, further_group_coords...);
+        } else {
+            InnerTensorType new_inner(
+                nnz.get_coords().get_dimensionality() -
+                    first_group_coords.get_dimensionality(),
+                further_group_coords...);
+            std::vector<int> inner_shape =
+                nnz.get_coords().remove(first_group_coords).get_shape();
+            new_inner.set_shape(inner_shape);
+            new_inner.push_nnz(nnz, further_group_coords...);
+            groups[group_index] = new_inner;
+        }
+    }
+    InnerTensorType& operator[](uint64_t index){
+        return groups[index];
+    }
+    using iterator = typename group_map::const_iterator;
+    using value_type = typename group_map::value_type;
+    iterator begin() const { return groups.begin(); }
+    iterator end()  const { return groups.end(); }
+     //an iterator for this only iterates over the keys of the group_map.
+    class key_iterator {
+    private:
+        typename group_map::iterator internal_iter;
+    public:
+        using iterator_category = std::input_iterator_tag;
+        using value_type = uint64_t;
+        key_iterator(typename group_map::iterator it) : internal_iter(it) {}
+        key_iterator& operator++() {
+            ++internal_iter;
+            return *this;
+        }
+        bool operator!=(const key_iterator& other) const {
+            return internal_iter != other.internal_iter;
+        }
+        bool operator==(const key_iterator& other) const {
+            return internal_iter == other.internal_iter;
+        }
+        uint64_t operator*() const {
+            return internal_iter->first;
+        }
+    };
+    key_iterator keys_begin() {
+        return key_iterator(groups.begin());
+    }
+    key_iterator keys_end() {
+        return key_iterator(groups.end());
+    }
+};
+
