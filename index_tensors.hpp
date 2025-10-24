@@ -43,31 +43,39 @@ template <class DT> class ListTensor {
   NNZNode<DT>* head = nullptr;
   NNZNode<DT>* tail = nullptr;
   int dimensionality = 0;
-  int thread_id = 0;
   uint64_t count = 0;
   int* shape = nullptr;
+  ManagedHeap* my_own_heap = nullptr;
 
 public:
   using data_type = DT;
-  ListTensor(int dimensionality = 0, int thread_id=0):dimensionality(dimensionality), thread_id(thread_id) {}
+  ListTensor(int dimensionality = 0):dimensionality(dimensionality) {
+          my_own_heap = new ManagedHeap(1<<29); // 256 MB heap
+  }
 
   void push_nnz(DT data, CompactCordinate cord) {
-    NNZNode<DT>* new_node = (NNZNode<DT>*)my_malloc(sizeof(NNZNode<DT>), thread_id);
-    *new_node = NNZNode<DT>(data, cord);
-    count++;
-    if(head == tail && head == nullptr){
-        head = new_node;
-        tail = new_node;
-    } else if(head == tail){
-        head->set_next(new_node);
-        tail = new_node;
-    } else {
-        tail->set_next(new_node);
-        tail = new_node;
-    }
+      NNZNode<DT> *new_node = (NNZNode<DT> *)my_own_heap->alloc(sizeof(NNZNode<DT>));
+      *new_node = NNZNode<DT>(data, cord);
+      count++;
+      if (head == tail && head == nullptr) {
+          head = new_node;
+          tail = new_node;
+      } else if (head == tail) {
+          head->set_next(new_node);
+          tail = new_node;
+      } else {
+          tail->set_next(new_node);
+          tail = new_node;
+      }
   }
   void push_nnz(NNZ<DT> &nnz) {
     this->push_nnz(nnz.get_data(), CompactCordinate(nnz.get_coords()));
+  }
+  // this is when the caller gives you integers to delinearize into a co-ordinate
+  template<typename... Args>
+  void push_nnz(DT data, Args... args){
+      CompactCordinate cord = CompactCordinate(args..., *this->my_own_heap);
+      this->push_nnz(data, cord);
   }
   void set_shape(std::vector<int> &some_shape) {
     this->shape = new int[some_shape.size()];
@@ -679,11 +687,10 @@ private:
   int right_tile_dim = 0;
   int left_tile_index = 0;
   int right_tile_index = 0;
-  int thread_id;
 
 public:
-  TileAccumulatorDense(int left_tile_dim, int right_tile_dim, int thread_id = 0)
-      : left_tile_dim(left_tile_dim), right_tile_dim(right_tile_dim), thread_id(thread_id) {
+  TileAccumulatorDense(int left_tile_dim, int right_tile_dim)
+      : left_tile_dim(left_tile_dim), right_tile_dim(right_tile_dim){
     int tile_area = left_tile_dim * right_tile_dim;
     this->data_accumulator = (DT *)calloc(tile_area, sizeof(DT));
   }
@@ -703,10 +710,8 @@ public:
           continue;
         uint64_t left_index = this->left_tile_index * left_tile_dim + i;
         uint64_t right_index = this->right_tile_index * right_tile_dim + j;
-        CompactCordinate res_cord = CompactCordinate(left_index, sample_left,
-                                                     right_index, sample_right, thread_id);
         result_tensor.push_nnz(data_accumulator[i * right_tile_dim + j],
-                               res_cord);
+                               left_index, sample_left, right_index, sample_right);
         data_accumulator[i * right_tile_dim + j] = DT();
       }
     }
@@ -720,11 +725,10 @@ private:
   accmap accumulator;
   uint64_t left_tile_dim = 0, right_tile_dim = 0;
   uint64_t left_tile_index = 0, right_tile_index = 0;
-  int thread_id;
 
 public:
-  TileAccumulatorMap(int left_tile_dim, int right_tile_dim, int thread_id = 0)
-      : left_tile_dim(left_tile_dim), right_tile_dim(right_tile_dim), thread_id(thread_id) {
+  TileAccumulatorMap(int left_tile_dim, int right_tile_dim)
+      : left_tile_dim(left_tile_dim), right_tile_dim(right_tile_dim) {
     uint64_t tile_area = left_tile_dim * right_tile_dim;
     accumulator = accmap(20000);
   }
@@ -748,9 +752,7 @@ public:
       uint64_t j = p.first % right_tile_dim;
       uint64_t left_index = this->left_tile_index * left_tile_dim + i;
       uint64_t right_index = this->right_tile_index * right_tile_dim + j;
-      CompactCordinate this_cord =
-          CompactCordinate(left_index, sample_left, right_index, sample_right, thread_id);
-      result_tensor.push_nnz(p.second, this_cord);
+      result_tensor.push_nnz(p.second, left_index, sample_left, right_index, sample_right);
     }
   }
 };
@@ -767,27 +769,21 @@ private:
   int right_tile_dim = 0;
   int left_tile_index = 0;
   int right_tile_index = 0;
-  int thread_id;
+  ManagedHeap *my_heap = nullptr;
 
 public:
-  TileAccumulator(int left_tile_dim, int right_tile_dim, int thread_id = 0)
-      : left_tile_dim(left_tile_dim), right_tile_dim(right_tile_dim), thread_id(thread_id) {
+  TileAccumulator(int left_tile_dim, int right_tile_dim)
+      : left_tile_dim(left_tile_dim), right_tile_dim(right_tile_dim) {
     int tile_area = left_tile_dim * right_tile_dim;
     assert(((right_tile_dim & (right_tile_dim - 1)) == 0));
-    //this->data_accumulator = (DT *)malloc(tile_area * sizeof(DT));
-    this->data_accumulator = (DT *)my_calloc(tile_area, sizeof(DT), thread_id);
-    //this->bitmask = (uint8_t *)malloc((tile_area / 8) + 1);
-    this->bitmask = (uint8_t *)my_calloc((tile_area / 8 + 1), 1, thread_id);
-    //this->active_positions = (uint64_t *)malloc(tile_area * sizeof(uint64_t));
-    this->active_positions = (uint64_t *)my_calloc(tile_area, sizeof(uint64_t), thread_id);
+    my_heap = new ManagedHeap(left_tile_dim * right_tile_dim * (sizeof(DT) + sizeof(uint8_t) + sizeof(uint64_t)));
+    this->data_accumulator = (DT *)my_heap->alloc(tile_area * sizeof(DT));
+    this->bitmask = (uint8_t *)my_heap->alloc((tile_area / 8 + 1)*sizeof(uint8_t));
+    this->active_positions = (uint64_t *)my_heap->alloc(tile_area*sizeof(uint64_t));
   }
   void reset_accumulator(int left_tile_index, int right_tile_index) {
     this->left_tile_index = left_tile_index;
     this->right_tile_index = right_tile_index;
-    //int tile_area = left_tile_dim * right_tile_dim;
-    //std::fill(this->data_accumulator, this->data_accumulator + tile_area, DT());
-    //std::fill(this->bitmask, this->bitmask + (tile_area / 8) + 1, 0);
-    //std::fill(this->active_positions, this->active_positions + tile_area, 0);
   }
   void update(uint64_t pos, DT val) {
     uint8_t bitpos = 1 << (7 - (pos % 8));
@@ -810,10 +806,8 @@ public:
       uint64_t right_index = this->right_tile_index * right_tile_dim + j;
           //right_indexed.get_linear_index(this->right_tile_index, j);
       
-      CompactCordinate this_cord = CompactCordinate(left_index, sample_left, right_index, sample_right, thread_id);
-      //this_cord.concat(sample_right.delinearize(right_index));
       result_tensor.push_nnz(data_accumulator[active_positions[iter]],
-                             this_cord);
+                             left_index, sample_left, right_index, sample_right);
       data_accumulator[active_positions[iter]] = DT();
       bitmask[active_positions[iter]/8] = 0;
       active_positions[iter] = 0;

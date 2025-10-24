@@ -158,7 +158,6 @@ template <class RES, class RIGHT>
                                          .get_bounded();
     int num_workers = std::thread::hardware_concurrency() / 2;
     //int num_workers = 1;
-    init_heaps(num_workers);
     tf::Taskflow taskflow;
     tf::Executor executor(num_workers);
 
@@ -183,8 +182,8 @@ template <class RES, class RIGHT>
     ListTensor<RES>* thread_local_results = (ListTensor<RES>*) malloc(num_workers * sizeof(ListTensor<RES>));
     for (int _iter = 0; _iter < num_workers; _iter++) {
       thread_local_accumulators.push_back(
-          TileAccumulatorDense<DT>(left_inner_max, right_inner_max, _iter));
-      thread_local_results[_iter] = ListTensor<RES>(result_dimensionality, _iter);
+          TileAccumulatorDense<DT>(left_inner_max, right_inner_max));
+      thread_local_results[_iter] = ListTensor<RES>(result_dimensionality);
     }
 
 
@@ -231,7 +230,7 @@ template <class RES, class RIGHT>
       this->_infer_shape();
     ListTensor<DT> result(dimensionality);
     for (auto &nnz : nonzeros) {
-      result.push_nnz(nnz.get_data(), nnz.get_coords());
+      result.push_nnz(nnz);
     }
     result.set_shape(this->get_shape_ref());
     return result;
@@ -274,7 +273,6 @@ template <class RES, class RIGHT>
                                               .get_linearized_max());
     } else if(left_batch.get_dimensionality() > 0) {
       assert(right_contr.get_dimensionality() == 0);
-      init_heaps(1);
       ListTensor<DT> left = ListTensor<DT>(*this);
       ListTensor<RIGHT> right = ListTensor<RIGHT>(other);
       if (this->get_size() >= other.get_size()) {
@@ -292,14 +290,12 @@ template <class RES, class RIGHT>
         InputTensorMap3D<DT>(*this, left_batch, left_ex, left_contr, batch_max);
     InputTensorMap3D<RIGHT> right_indexed = InputTensorMap3D<RIGHT>(
         other, right_batch, right_contr, right_ex, batch_max);
-    init_heaps(1);
 
     RES *workspace =
         (RES *)calloc(sample_rightex.get_linear_bound(), sizeof(RES));
     ListTensor<RES> result_tensor(sample_batch.get_dimensionality() +
                                       sample_leftex.get_dimensionality() +
-                                      sample_rightex.get_dimensionality(),
-                                  0);
+                                      sample_rightex.get_dimensionality());
 
     for (uint64_t batch_iter = 0; batch_iter < batch_max; batch_iter++) {
       // TODO check for right_indexed[batch_iter] == empty
@@ -326,10 +322,8 @@ template <class RES, class RIGHT>
              ws_iter++) {
           if (workspace[ws_iter] != RES()) {
             // put data
-            CompactCordinate res_cord =
-                CompactCordinate(batch_iter, sample_batch, left_slice_l.first,
-                                 sample_leftex, ws_iter, sample_rightex, 0);
-            result_tensor.push_nnz(workspace[ws_iter], res_cord);
+            result_tensor.push_nnz(workspace[ws_iter], batch_iter, sample_batch, left_slice_l.first,
+                                   sample_leftex, ws_iter, sample_rightex);
           }
         }
         memset(workspace, 0, sample_rightex.get_linear_bound() * sizeof(RES));
@@ -378,7 +372,6 @@ template <class RES, class RIGHT>
     InputTensorMap3D<RIGHT> right_indexed = InputTensorMap3D<RIGHT>(
         other, right_batch, right_contr, right_ex, batch_max);
     int num_workers = std::thread::hardware_concurrency() / 2;
-    init_heaps(num_workers);
 
     RES** workspaces = (RES**)malloc(num_workers * sizeof(RES*));
     ListTensor<RES>* result_tensors = (ListTensor<RES>*)malloc(num_workers * sizeof(ListTensor<RES>));
@@ -388,8 +381,7 @@ template <class RES, class RIGHT>
       result_tensors[_titer] =
           ListTensor<RES>(sample_batch.get_dimensionality() +
                               sample_leftex.get_dimensionality() +
-                              sample_rightex.get_dimensionality(),
-                          _titer);
+                              sample_rightex.get_dimensionality());
     }
     tf::Taskflow taskflow;
     tf::Executor executor(num_workers);
@@ -422,11 +414,9 @@ template <class RES, class RIGHT>
                ws_iter < sample_rightex.get_linear_bound(); ws_iter++) {
             if (workspaces[my_id][ws_iter] != RES()) {
               // put data
-              CompactCordinate res_cord =
-                  CompactCordinate(batch_iter, sample_batch, left_slice_l.first,
-                                   sample_leftex, ws_iter, sample_rightex, my_id);
               result_tensors[my_id].push_nnz(workspaces[my_id][ws_iter],
-                                             res_cord);
+                                      batch_iter, sample_batch, left_slice_l.first,
+                                      sample_leftex, ws_iter, sample_rightex);
             }
           }
           memset(workspaces[my_id], 0,
@@ -488,6 +478,7 @@ template <class RES, class RIGHT>
     }
     for (int iter = 0; iter < this->get_size(); iter++) {
       if (!(nnz_at(iter) == other.nnz_at(iter))) {
+          std::cout<<"Failed equality of fastcc tenosrs at index "<<iter <<" out of "<<this->get_size()<<std::endl;
         return false;
       }
     }
@@ -540,14 +531,12 @@ ListTensor<LEFT>::multiply_3d(ListTensor<RIGHT> &other, BoundedPosition left_bat
       InputTensorMap3D<LEFT>(*this, left_batch, left_ex, left_contr, batch_max);
   InputTensorMap3D<RIGHT> right_indexed = InputTensorMap3D<RIGHT>(
       other, right_batch, right_contr, right_ex, batch_max);
-  init_heaps(1);
 
   RES *workspace =
       (RES *)calloc(sample_rightex.get_linear_bound(), sizeof(RES));
   ListTensor<RES> result_tensor(sample_batch.get_dimensionality() +
                                     sample_leftex.get_dimensionality() +
-                                    sample_rightex.get_dimensionality(),
-                                0);
+                                    sample_rightex.get_dimensionality());
 
   for (uint64_t batch_iter = 0; batch_iter < batch_max; batch_iter++) {
     for (auto &left_slice_l :
@@ -571,10 +560,8 @@ ListTensor<LEFT>::multiply_3d(ListTensor<RIGHT> &other, BoundedPosition left_bat
            ws_iter++) {
         if (workspace[ws_iter] != RES()) {
           // put data
-          CompactCordinate res_cord =
-              CompactCordinate(batch_iter, sample_batch, left_slice_l.first,
-                               sample_leftex, ws_iter, sample_rightex, 0);
-          result_tensor.push_nnz(workspace[ws_iter], res_cord);
+          result_tensor.push_nnz(workspace[ws_iter], batch_iter, sample_batch, left_slice_l.first,
+                                 sample_leftex, ws_iter, sample_rightex);
         }
       }
       memset(workspace, 0, sample_rightex.get_linear_bound() * sizeof(RES));
@@ -605,7 +592,6 @@ template <class RES, class RIGHT>
     BoundedCoordinate sample_right = other.get_cord_at(0).get_bounded(other.get_shape());
     //int num_workers = std::thread::hardware_concurrency() / 4;
     int num_workers = 1;
-    //init_heaps(num_workers);
     tf::Taskflow taskflow;
     tf::Executor executor(num_workers);
 
@@ -634,7 +620,7 @@ template <class RES, class RIGHT>
     for (int _iter = 0; _iter < num_workers; _iter++) {
       thread_local_accumulators.push_back(
           TileAccumulator<RES>(left_inner_max, right_inner_max, _iter));
-      thread_local_results[_iter] = ListTensor<RES>(result_dimensionality, _iter);
+      thread_local_results[_iter] = ListTensor<RES>(result_dimensionality);
     }
     std::cout<<"Gonna run contraction loop"<<std::endl;
 
@@ -715,8 +701,7 @@ ListTensor<RES> ListTensor<LEFT>::outer_product(ListTensor<RIGHT> &other,
 
   ListTensor<RES> result_tensor(sample_batch.get_dimensionality() +
                                     sample_leftex.get_dimensionality() +
-                                    sample_rightex.get_dimensionality(),
-                                0);
+                                    sample_rightex.get_dimensionality());
   auto left_shape = this->get_shape();
 
   for (NNZNode<LEFT> *current = this->get_head(); current != nullptr;
@@ -730,10 +715,8 @@ ListTensor<RES> ListTensor<LEFT>::outer_product(ListTensor<RIGHT> &other,
     auto right_iter = right_tensor.indexed_tensor.find(outer_index);
     if (right_iter != right_tensor.indexed_tensor.end()) {
       for (std::pair<uint64_t, RIGHT> &right_pair : right_iter->second) {
-        CompactCordinate res_cord = CompactCordinate(
-            outer_index, sample_batch, inner_index, sample_leftex,
-            right_pair.first, sample_rightex, 0);
-        result_tensor.push_nnz(current->get_nnz().get_data() * right_pair.second, res_cord);
+        result_tensor.push_nnz(current->get_nnz().get_data() * right_pair.second, outer_index, sample_batch, inner_index, sample_leftex,
+                               right_pair.first, sample_rightex);
       }
     }
   }

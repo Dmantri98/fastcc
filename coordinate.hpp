@@ -867,11 +867,11 @@ public:
     }
   }
   CompactCordinate(uint64_t leftint, BoundedCoordinateP2 const &left_sample,
-                   uint64_t rightint, BoundedCoordinateP2 const &right_sample, int thread_id) {
+                   uint64_t rightint, BoundedCoordinateP2 const &right_sample, ManagedHeap& heap) {
     int dimensionality =
         left_sample.get_dimensionality() + right_sample.get_dimensionality();
     this->dimensionality = dimensionality;
-    coords = (uint32_t *)my_calloc(dimensionality, sizeof(uint32_t), thread_id);
+    coords = (uint32_t *)heap.alloc(dimensionality * sizeof(uint32_t));
     uint64_t linearized = leftint;
     if (linearized > 0) {
       for (int iter = left_sample.get_dimensionality() - 1; iter >= 0; iter--) {
@@ -899,11 +899,11 @@ public:
     }
   }
   CompactCordinate(uint64_t leftint, BoundedCoordinate const &left_sample,
-                   uint64_t rightint, BoundedCoordinate const &right_sample, int thread_id) {
+                   uint64_t rightint, BoundedCoordinate const &right_sample, ManagedHeap& heap) {
     int dimensionality =
         left_sample.get_dimensionality() + right_sample.get_dimensionality();
     this->dimensionality = dimensionality;
-    coords = (uint32_t *)my_calloc(dimensionality, sizeof(uint32_t), thread_id);
+    coords = (uint32_t *)heap.alloc(dimensionality * sizeof(uint32_t));
     uint64_t linearized = leftint;
     if (linearized > 0) {
       for (int iter = left_sample.get_dimensionality() - 1; iter >= 0; iter--) {
@@ -935,12 +935,12 @@ public:
   CompactCordinate(const CoOrdinate &cord);
   CompactCordinate(uint64_t batchint, BoundedCoordinate const &batch_sample,
                    uint64_t leftint, BoundedCoordinate const &left_sample,
-                   uint64_t rightint, BoundedCoordinate const &right_sample, int thread_id) {
+                   uint64_t rightint, BoundedCoordinate const &right_sample, ManagedHeap& heap) {
     int dimensionality = batch_sample.get_dimensionality() +
                          left_sample.get_dimensionality() +
                          right_sample.get_dimensionality();
     this->dimensionality = dimensionality;
-    coords = (uint32_t *)my_calloc(dimensionality, sizeof(uint32_t), thread_id);
+    coords = (uint32_t *)heap.alloc(dimensionality * sizeof(uint32_t));
     uint64_t linearized = batchint;
     if (linearized > 0) {
       for (int iter = batch_sample.get_dimensionality() - 1; iter >= 0;
