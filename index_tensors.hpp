@@ -165,6 +165,9 @@ public:
       
       return result;
   }
+  void destroy(){
+      delete my_own_heap;
+  }
 };
 
 
@@ -819,6 +822,9 @@ public:
   float percentage_saving(){
       return 1.0 - float(this->global_count)/float(this->num_tiles * this->left_tile_dim * this->right_tile_dim);
 
+  }
+  void destroy(){
+      delete my_heap;
   }
 };
 
