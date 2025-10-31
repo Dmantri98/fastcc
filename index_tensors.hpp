@@ -1010,7 +1010,7 @@ public:
         }
     }
     InnerTensorType& operator[](uint64_t index){
-        return groups[index];
+        return groups.at(index);
     }
     using iterator = typename group_map::const_iterator;
     using value_type = typename group_map::value_type;
@@ -1023,6 +1023,10 @@ public:
     public:
         using iterator_category = std::input_iterator_tag;
         using value_type = uint64_t;
+        using difference_type = std::ptrdiff_t;
+        //make it an input iterator
+        using pointer = uint64_t*;
+        using reference = uint64_t&;
         key_iterator(typename group_map::iterator it) : internal_iter(it) {}
         key_iterator& operator++() {
             ++internal_iter;
@@ -1043,6 +1047,11 @@ public:
     }
     key_iterator keys_end() {
         return key_iterator(groups.end());
+    }
+    void get_keys(std::vector<uint64_t>& keys){
+        keys.clear();
+        keys.reserve(groups.size());
+        keys.insert(keys.end(), keys_begin(), keys_end());
     }
 };
 
