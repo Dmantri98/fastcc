@@ -12,22 +12,48 @@ void run_eq0(FastccTensor<double> &g0, FastccTensor<double> &g1,
   // g0(u1, u2, k1) * c(i1, u1, a1) = I0(u2, k1, i1, a1)
   // I0(u2, k1, i1, a1) * c(i2, u2, a2) = I1(k1, i1, a1, i2, a2)
   // g1(i2, i1, k1) * I1(k1, i1, a1, i2, a2) = R(i2, i1, a1, a2)
+  //
+  //// fused structure for this can be
+  // for i1 in c0 and g1-1
+  //    for i2 in c0 and g1[i1]-0
+  //        g0(u1, u2, k1) * c[i1](u1, a1) = I0(u2, k1, a1)
+  //        I0(u2, k1, a1) * c[i2](u2, a2) = I1(k1, a1, a2)
+  //        g1[i2][i1](k1) * I1(k1, a1, a2) = R[i1,i2](a1, a2)
 
   int tile_size = 512;
-  init_heaps(1);
-  GroupedTensor<GroupedTensor<ListTensor<double>>> gg0 =
-      GroupedTensor<GroupedTensor<ListTensor<double>>>(g1, BoundedPosition({0}),
-                                                       BoundedPosition({1}));
-  for (auto const &idx : gg0) {
-    std::cout << idx.first << std::endl;
-    for (auto const &jdx : idx.second) {
-      std::cout << jdx.first << ",";
-    }
-    std::cout<<std::endl;
+  GroupedTensor<GroupedTensor<ListTensor<double>>> gg1 =
+      GroupedTensor<GroupedTensor<ListTensor<double>>>(g1, BoundedPosition({1}),
+                                                       BoundedPosition({0}));
+  GroupedTensor<ListTensor<double>> gc0 =
+      GroupedTensor<ListTensor<double>>(c, BoundedPosition({0}));
+  ListTensor<double> lg0 = ListTensor<double>(g0);
+
+  std::vector<uint64_t> ispace_0_left, ispace_0_right;
+  gc0.get_keys(ispace_0_left);
+  gg1.get_keys(ispace_0_right);
+  std::unordered_set<uint64_t> ispace_0(ispace_0_left.begin(),
+                                           ispace_0_left.end());
+  ispace_0.insert(ispace_0_right.begin(),
+                         ispace_0_right.end());
+  for (int i : ispace_0) {
+      std::vector<uint64_t> jspace_0_left = ispace_0_left, jspace_0_right;
+      //GroupedTensor<ListTensor<double>> &g1_slice = gg1[i];
+      gg1[i].get_keys(jspace_0_right);
+      std::unordered_set<uint64_t> jspace_0(jspace_0_left.begin(),
+                                               jspace_0_left.end());
+      jspace_0.insert(jspace_0_right.begin(), 
+                             jspace_0_right.end());
+      for (int j : jspace_0) {
+          auto i0 = lg0.template multiply_3d<double>(gc0[i], {}, {0}, {1, 2}, {}, {0}, {1});
+          auto i1 = i0.template multiply_3d<double>(gc0[j], {}, {0}, {1, 2}, {}, {0}, {1});
+          auto r_ij = gg1[i][j].template multiply_3d<double>(i1, {}, {0}, {}, {}, {0}, {1, 2});
+      }
   }
-  std::cout << std::endl;
+
+  
+
+
   //if (fork() == 0) {
-    //init_heaps(1);
     //ListTensor<double> lg1 = ListTensor<double>(g1);
     //ListTensor<double> lg0 = ListTensor<double>(g0);
     //ListTensor<double> lc = ListTensor<double>(c);
@@ -93,7 +119,6 @@ void run_line3(FastccTensor<double> &g0, FastccTensor<double> &c, FastccTensor<d
 
   int tile_size = 256;
   if (fork() == 0) {
-    init_heaps(std::thread::hardware_concurrency());
     ListTensor<double> lg0 = ListTensor<double>(g0);
     ListTensor<double> lc = ListTensor<double>(c);
     std::chrono::high_resolution_clock::time_point t1 =
@@ -125,7 +150,6 @@ void run_test_example(FastccTensor<double> &opq) {
     // r(o,q,r) = i(o,p,q) * i(o,p,r)
     opq._infer_dimensionality();
     opq._infer_shape();
-    init_heaps(1);
     ListTensor<double> opq_lt = ListTensor<double>(opq);
     ListTensor<double> result =
         opq_lt.multiply_3d<double>(opq_lt, {0, 1}, {}, {2}, {0, 1}, {}, {2});
