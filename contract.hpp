@@ -329,6 +329,9 @@ template <class RES, class RIGHT>
         memset(workspace, 0, sample_rightex.get_linear_bound() * sizeof(RES));
       }
     }
+    free(workspace);
+    left_indexed.destroy();
+    right_indexed.destroy();
     return result_tensor;
   }
 
