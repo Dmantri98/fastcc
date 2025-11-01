@@ -37,16 +37,19 @@ void run_eq0(FastccTensor<double> &g0, FastccTensor<double> &g1,
                          ispace_0_right.end());
   for (int i : ispace_0) {
       std::vector<uint64_t> jspace_0_left = ispace_0_left, jspace_0_right;
-      //GroupedTensor<ListTensor<double>> &g1_slice = gg1[i];
-      gg1[i].get_keys(jspace_0_right);
+      GroupedTensor<ListTensor<double>> &g1_slice = gg1[i];
+      g1_slice.get_keys(jspace_0_right);
       std::unordered_set<uint64_t> jspace_0(jspace_0_left.begin(),
                                                jspace_0_left.end());
       jspace_0.insert(jspace_0_right.begin(), 
                              jspace_0_right.end());
       for (int j : jspace_0) {
-          auto i0 = lg0.template multiply_3d<double>(gc0[i], {}, {0}, {1, 2}, {}, {0}, {1});
-          auto i1 = i0.template multiply_3d<double>(gc0[j], {}, {0}, {1, 2}, {}, {0}, {1});
-          auto r_ij = gg1[i][j].template multiply_3d<double>(i1, {}, {0}, {}, {}, {0}, {1, 2});
+          ListTensor<double> i0 = lg0.template multiply_3d<double>(gc0[i], {}, {0}, {1, 2}, {}, {0}, {1});
+          ListTensor<double> i1 = i0.template multiply_3d<double>(gc0[j], {}, {0}, {1, 2}, {}, {0}, {1});
+          ListTensor<double>& g11 = g1_slice[j];
+          auto r_ij = g11.template multiply_3d<double>(i1, {}, {0}, {}, {}, {0}, {1, 2});
+          i0.destroy();
+          i1.destroy();
       }
   }
 
