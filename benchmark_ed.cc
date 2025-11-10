@@ -8,8 +8,8 @@
 #include <vector>
 static float scaling_factor = 50.5;
 
-void run_eq0(FastccTensor<double> &g0, FastccTensor<double> &g1,
-             FastccTensor<double> &c) {
+void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
+                   FastccTensor<double> &c) {
   // g0(u1, u2, k1) * c(i1, u1, a1) = I0(u2, k1, i1, a1)
   // I0(u2, k1, i1, a1) * c(i2, u2, a2) = I1(k1, i1, a1, i2, a2)
   // g1(i2, i1, k1) * I1(k1, i1, a1, i2, a2) = R(i2, i1, a1, a2)
@@ -33,78 +33,109 @@ void run_eq0(FastccTensor<double> &g0, FastccTensor<double> &g1,
   gc0.get_keys(ispace_0_left);
   gg1.get_keys(ispace_0_right);
   std::unordered_set<uint64_t> ispace_0(ispace_0_left.begin(),
-                                           ispace_0_left.end());
-  ispace_0.insert(ispace_0_right.begin(),
-                         ispace_0_right.end());
+                                        ispace_0_left.end());
+  BoundedCoordinate i_sample = c.get_nonzeros()
+                                   .front()
+                                   .get_coords()
+                                   .gather(BoundedPosition({0}))
+                                   .get_bounded();
+  BoundedCoordinate j_sample = g1.get_nonzeros()
+                                   .front()
+                                   .get_coords()
+                                   .gather(BoundedPosition({0}))
+                                   .get_bounded();
+  ispace_0.insert(ispace_0_right.begin(), ispace_0_right.end());
+  int num_workers = std::thread::hardware_concurrency();
+  std::vector<ListTensor<ListTensor<double>>> thread_results(num_workers);
+  tf::Taskflow taskflow;
+  tf::Executor executor(num_workers);
+  std::chrono::high_resolution_clock::time_point t0 =
+      std::chrono::high_resolution_clock::now();
   for (int i : ispace_0) {
-      std::vector<uint64_t> jspace_0_left = ispace_0_left, jspace_0_right;
-      GroupedTensor<ListTensor<double>> &g1_slice = gg1[i];
-      g1_slice.get_keys(jspace_0_right);
-      std::unordered_set<uint64_t> jspace_0(jspace_0_left.begin(),
-                                               jspace_0_left.end());
-      jspace_0.insert(jspace_0_right.begin(), 
-                             jspace_0_right.end());
-      for (int j : jspace_0) {
-          //std::cout<<"[Inner loop]"<<std::endl;
-          ListTensor<double> i0 = lg0.template multiply_3d<double>(gc0[i], {}, {0}, {1, 2}, {}, {0}, {1});
-          ListTensor<double> i1 = i0.template multiply_3d<double>(gc0[j], {}, {0}, {1, 2}, {}, {0}, {1});
-          ListTensor<double>& g11 = g1_slice[j];
-          auto r_ij = g11.template multiply_3d<double>(i1, {}, {0}, {}, {}, {0}, {1, 2});
-          i0.destroy();
-          i1.destroy();
-          //std::cout<<"[End of inner loop]"<<std::endl;
-      }
-      jspace_0_right.clear();
-      jspace_0.clear();
-      jspace_0_left.clear();
-      jspace_0_left.shrink_to_fit();
-      jspace_0_right.shrink_to_fit();
+    std::vector<uint64_t> jspace_0_left = ispace_0_left, jspace_0_right;
+    GroupedTensor<ListTensor<double>> &g1_slice = gg1[i];
+    g1_slice.get_keys(jspace_0_right);
+    std::unordered_set<uint64_t> jspace_0(jspace_0_left.begin(),
+                                          jspace_0_left.end());
+    jspace_0.insert(jspace_0_right.begin(), jspace_0_right.end());
+    for (int j : jspace_0) {
+      // std::cout<<"[Inner loop]"<<std::endl;
+      taskflow.emplace([&, i, j]() {
+        int my_id = executor.this_worker_id();
+        ListTensor<double> i0 = lg0.template multiply_3d<double>(
+            gc0[i], {}, {0}, {1, 2}, {}, {0}, {1});
+        ListTensor<double> i1 = i0.template multiply_3d<double>(
+            gc0[j], {}, {0}, {1, 2}, {}, {0}, {1});
+        ListTensor<double> &g11 = g1_slice[j];
+        auto r_ij =
+            g11.template multiply_3d<double>(i1, {}, {0}, {}, {}, {0}, {1, 2});
+        i0.destroy();
+        i1.destroy();
+        // std::cout<<"[End of inner loop]"<<std::endl;
+        thread_results[my_id].push_nnz(r_ij, i, i_sample, j, j_sample);
+      });
+    }
   }
+  executor.run(taskflow).wait();
+  for (int i = 1; i < num_workers; i++) {
+    thread_results[0].concatenate(thread_results[i]);
+  }
+  std::chrono::high_resolution_clock::time_point t1 =
+      std::chrono::high_resolution_clock::now();
+  auto time_span =
+      std::chrono::duration_cast<std::chrono::duration<double>>(t1 - t0);
+  std::cout << "Time for third multiply: " << time_span.count() << std::endl;
+  std::cout << "Got final result with " << thread_results[0].run_through_nnz()
+            << " nnzs" << std::endl;
+  std::ofstream outfile("result_eq0.tns");
+  outfile << thread_results[0].to_string();
+}
 
+void run_eq0_unfused(FastccTensor<double> &g0, FastccTensor<double> &g1,
+                     FastccTensor<double> &c) {
 
-
-  //if (fork() == 0) {
-    //ListTensor<double> lg1 = ListTensor<double>(g1);
-    //ListTensor<double> lg0 = ListTensor<double>(g0);
-    //ListTensor<double> lc = ListTensor<double>(c);
-    //  g0.destroy();
-    //  g1.destroy();
-    //  c.destroy();
-    //std::cout << "Made list tensors" << std::endl;
-    //std::chrono::high_resolution_clock::time_point t0 =
-    //    std::chrono::high_resolution_clock::now();
-    //ListTensor<double> int0 =
-    //    lg0.multiply_3d<double>(lc, {}, {0}, {1, 2}, {}, {1}, {0, 2});
-    //std::chrono::high_resolution_clock::time_point t1 =
-    //    std::chrono::high_resolution_clock::now();
-    //auto time_span =
-    //    std::chrono::duration_cast<std::chrono::duration<double>>(t1 - t0);
-    //std::cout << "Time for first multiply: " << time_span.count() << std::endl;
-    //std::chrono::high_resolution_clock::time_point t2 =
-    //    std::chrono::high_resolution_clock::now();
-    //ListTensor<double> int1 =
-    //    int0.multiply_3d<double>(lc, {}, {0}, {1, 2, 3}, {}, {1}, {0, 2});
-    //std::chrono::high_resolution_clock::time_point t3 =
-    //    std::chrono::high_resolution_clock::now();
-    //time_span =
-    //    std::chrono::duration_cast<std::chrono::duration<double>>(t3 - t2);
-    //std::cout << "Time for second multiply: " << time_span.count() << std::endl;
-    //std::chrono::high_resolution_clock::time_point t4 =
-    //    std::chrono::high_resolution_clock::now();
-    //ListTensor<double> result =
-    //    lg1.multiply_3d<double>(int1, {0, 1}, {2}, {}, {3, 1}, {0}, {2, 4});
-    //std::chrono::high_resolution_clock::time_point t5 =
-    //    std::chrono::high_resolution_clock::now();
-    //time_span =
-    //    std::chrono::duration_cast<std::chrono::duration<double>>(t5 - t4);
-    //std::cout << "Time for third multiply: " << time_span.count() << std::endl;
-    //std::cout << "result has " << result.run_through_nnz() << " nnzs"
-    //          << std::endl;
-  //  exit(0);
-  //} else {
-  //  int stat;
-  //  wait(&stat);
-  //}
+  if (fork() == 0) {
+    ListTensor<double> lg1 = ListTensor<double>(g1);
+    ListTensor<double> lg0 = ListTensor<double>(g0);
+    ListTensor<double> lc = ListTensor<double>(c);
+    g0.destroy();
+    g1.destroy();
+    c.destroy();
+    std::cout << "Made list tensors" << std::endl;
+    std::chrono::high_resolution_clock::time_point t0 =
+        std::chrono::high_resolution_clock::now();
+    ListTensor<double> int0 =
+        lg0.multiply_3d<double>(lc, {}, {0}, {1, 2}, {}, {1}, {0, 2});
+    std::chrono::high_resolution_clock::time_point t1 =
+        std::chrono::high_resolution_clock::now();
+    auto time_span =
+        std::chrono::duration_cast<std::chrono::duration<double>>(t1 - t0);
+    std::cout << "Time for first multiply: " << time_span.count() << std::endl;
+    std::chrono::high_resolution_clock::time_point t2 =
+        std::chrono::high_resolution_clock::now();
+    ListTensor<double> int1 =
+        int0.multiply_3d<double>(lc, {}, {0}, {1, 2, 3}, {}, {1}, {0, 2});
+    std::chrono::high_resolution_clock::time_point t3 =
+        std::chrono::high_resolution_clock::now();
+    time_span =
+        std::chrono::duration_cast<std::chrono::duration<double>>(t3 - t2);
+    std::cout << "Time for second multiply: " << time_span.count() << std::endl;
+    std::chrono::high_resolution_clock::time_point t4 =
+        std::chrono::high_resolution_clock::now();
+    ListTensor<double> result =
+        lg1.multiply_3d<double>(int1, {0, 1}, {2}, {}, {3, 1}, {0}, {2, 4});
+    std::chrono::high_resolution_clock::time_point t5 =
+        std::chrono::high_resolution_clock::now();
+    time_span =
+        std::chrono::duration_cast<std::chrono::duration<double>>(t5 - t4);
+    std::cout << "Time for third multiply: " << time_span.count() << std::endl;
+    std::cout << "result has " << result.run_through_nnz() << " nnzs"
+              << std::endl;
+    exit(0);
+  } else {
+    int stat;
+    wait(&stat);
+  }
 }
 
 void compare_permutation(FastccTensor<double> TA_result, FastccTensor<double> fastcc_result){
@@ -180,7 +211,8 @@ int main() {
   FastccTensor<double> g1 = FastccTensor<double>("./g_i2_i1_k1.tns", false);
   g1._infer_dimensionality();
   g1._infer_shape();
-  run_eq0(g0, g1, c);
+  run_eq0_fused(g0, g1, c);
+  run_eq0_unfused(g0, g1, c);
 
   //FastccTensor<double> their_result = FastccTensor<double>("./I_i1_m2_k1_a1.tns", false);
   //their_result._infer_dimensionality();

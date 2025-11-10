@@ -17,7 +17,11 @@ public:
   DT get_data() const { return data; }
   CompactCordinate get_cord() const { return cord; }
   std::string to_string() {
-    return cord.to_string() + ": " + std::to_string(data);
+    if constexpr (std::is_class<DT>::value) {
+      return cord.to_string() + ": " + data.to_string();
+    } else {
+      return cord.to_string() + ": " + std::to_string(data);
+    }
   }
 };
 
@@ -36,6 +40,7 @@ public:
   CompactNNZ<DT>const & get_nnz() { return nnz; }
   int get_dimensionality() { return nnz.get_cord().get_dimensionality(); }
   std::string to_string() { return nnz.to_string(); }
+  DT get_data(){ return nnz.get_data();}
 };
 
 
@@ -93,15 +98,35 @@ public:
   NNZNode<DT>* get_head(){ // not safe, but when you really need head
       return head;
   }
-  int compute_nnz_count(){
-      return count;
-  }
-  int run_through_nnz(){
-      int count = 0;
-      for(NNZNode<DT>* current = head; current != nullptr; current = current->get_next()){
-          count++;
+  int compute_nnz_count() const{
+      if constexpr (std::is_class<DT>::value) {
+        int count = 0;
+        for (NNZNode<DT> *current = head; current != nullptr;
+             current = current->get_next()) {
+            DT& data = current->get_data();
+          count += current->get_data().compute_nnz_count();
+        }
+        return count;
+      } else {
+        return count;
       }
-      return count;
+  }
+  int run_through_nnz() const{
+      if constexpr (std::is_class<DT>::value) {
+        int count = 0;
+        for (NNZNode<DT> *current = head; current != nullptr;
+             current = current->get_next()) {
+          count += current->get_data().run_through_nnz();
+        }
+        return count;
+      } else {
+        int count = 0;
+        for (NNZNode<DT> *current = head; current != nullptr;
+             current = current->get_next()) {
+          count++;
+        }
+        return count;
+      }
   }
   CompactCordinate get_cord_at(int index){
       NNZNode<DT>* current = head;
