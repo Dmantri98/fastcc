@@ -20,13 +20,17 @@ FetchContent_MakeAvailable(googletest)
 
 message("Gtest include dirs: ${googletest_SOURCE_DIR}")
 # Specify the C++ standard
-set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -g -O3 -mtune=native -march=native -fopenmp")
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS}")
+#set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -g -O3 -mtune=native -march=native -fopenmp -fsanitize=address")
+#set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS}")
+set(ITTNOTIFY_INCLUDE_DIR "/opt/intel/oneapi/vtune/latest/include")
+set(ITTNOTIFY_LIB_DIR "/opt/intel/oneapi/vtune/latest/lib64")
 
 add_subdirectory(${CMAKE_SOURCE_DIR}/unordered_dense)
 # Include GoogleTest directories
-include_directories(${googletest_SOURCE_DIR} ${PWD} ${CMAKE_SOURCE_DIR}/taskflow/taskflow)
+include_directories(${googletest_SOURCE_DIR} ${PWD} ${CMAKE_SOURCE_DIR}/taskflow/taskflow ${ITTNOTIFY_INCLUDE_DIR})
 
 # Add the source files for your main application and tests
 add_executable(tests
@@ -48,7 +52,7 @@ target_link_libraries(tests
 target_link_libraries(benchmark
     pthread unordered_dense::unordered_dense)
 target_link_libraries(benchmark_ed
-    pthread unordered_dense::unordered_dense)
+    pthread unordered_dense::unordered_dense ${ITTNOTIFY_LIB_DIR}/libittnotify.a)
 
 # Add a test for CTest (to run with `ctest` or `make test`)
 add_test(NAME TensorContractionTests COMMAND tests)
