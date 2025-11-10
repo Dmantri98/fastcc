@@ -1,4 +1,5 @@
 #include "contract.hpp"
+#include "ittnotify.h"
 #include "read.hpp"
 #include <chrono>
 #include <iostream>
@@ -44,16 +45,22 @@ void run_eq0(FastccTensor<double> &g0, FastccTensor<double> &g1,
       jspace_0.insert(jspace_0_right.begin(), 
                              jspace_0_right.end());
       for (int j : jspace_0) {
+          //std::cout<<"[Inner loop]"<<std::endl;
           ListTensor<double> i0 = lg0.template multiply_3d<double>(gc0[i], {}, {0}, {1, 2}, {}, {0}, {1});
           ListTensor<double> i1 = i0.template multiply_3d<double>(gc0[j], {}, {0}, {1, 2}, {}, {0}, {1});
           ListTensor<double>& g11 = g1_slice[j];
           auto r_ij = g11.template multiply_3d<double>(i1, {}, {0}, {}, {}, {0}, {1, 2});
           i0.destroy();
           i1.destroy();
+          //std::cout<<"[End of inner loop]"<<std::endl;
       }
+      jspace_0_right.clear();
+      jspace_0.clear();
+      jspace_0_left.clear();
+      jspace_0_left.shrink_to_fit();
+      jspace_0_right.shrink_to_fit();
   }
 
-  
 
 
   //if (fork() == 0) {

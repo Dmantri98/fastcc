@@ -932,7 +932,7 @@ public:
       coords[i] = cord.get_coordinate(i);
     }
   }
-  CompactCordinate(const CoOrdinate &cord);
+  CompactCordinate(const CoOrdinate &cord, ManagedHeap& heap);
   CompactCordinate(uint64_t batchint, BoundedCoordinate const &batch_sample,
                    uint64_t leftint, BoundedCoordinate const &left_sample,
                    uint64_t rightint, BoundedCoordinate const &right_sample, ManagedHeap& heap) {
@@ -1072,9 +1072,9 @@ CoOrdinate as_coordinate(int dimensions = 0) const {
 //  }
 //};
 
-CompactCordinate::CompactCordinate(const CoOrdinate &cord) {
+CompactCordinate::CompactCordinate(const CoOrdinate &cord, ManagedHeap& heap) {
   int dimensionality = cord.get_dimensionality();
-  coords = (uint32_t *)calloc(dimensionality, sizeof(uint32_t));
+  coords = (uint32_t *)heap.alloc(dimensionality * sizeof(uint32_t));
   for (int i = 0; i < dimensionality; i++) {
     coords[i] = cord.get_index(i);
   }

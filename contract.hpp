@@ -571,6 +571,8 @@ ListTensor<LEFT>::multiply_3d(ListTensor<RIGHT> &other, BoundedPosition left_bat
     }
   }
   free(workspace);
+  left_indexed.destroy();
+  right_indexed.destroy();
   int* res_shape = new int[result_tensor.get_dimensionality()];
   BoundedCoordinate res_coord = BoundedCoordinate(sample_batch, sample_leftex, sample_rightex);
   res_coord.get_shape(res_shape);

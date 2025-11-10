@@ -50,7 +50,8 @@ template <class DT> class ListTensor {
 public:
   using data_type = DT;
   ListTensor(int dimensionality = 0):dimensionality(dimensionality) {
-          my_own_heap = new ManagedHeap(1<<29); // 256 MB heap
+          //my_own_heap = new ManagedHeap(1<<29); // 256 MB heap
+          my_own_heap = new ManagedHeap(1<<10); // 1KB heap
   }
 
   void push_nnz(DT data, CompactCordinate cord) {
@@ -69,7 +70,7 @@ public:
       }
   }
   void push_nnz(NNZ<DT> &nnz) {
-    this->push_nnz(nnz.get_data(), CompactCordinate(nnz.get_coords()));
+    this->push_nnz(nnz.get_data(), CompactCordinate(nnz.get_coords(), *this->my_own_heap));
   }
   // this is when the caller gives you integers to delinearize into a co-ordinate
   template<typename... Args>
@@ -166,6 +167,7 @@ public:
       return result;
   }
   void destroy(){
+      delete[] shape;
       delete my_own_heap;
   }
 };
@@ -832,6 +834,7 @@ public:
   }
 };
 
+
 template <class DT> class InputTensorMap3D {
 #define DNE uint64_t(-1)
 public:
@@ -843,13 +846,10 @@ public:
   // Pass in max outer value as 1 if it's a degenerate dimension.
   InputTensorMap3D(FastccTensor<DT>& base, CoOrdinate outermost, CoOrdinate middle, CoOrdinate lowest, uint64_t max_outermost_val):
       max_outermost_val(max_outermost_val){
-    indexed_tensor = (outermost_type)calloc(max_outermost_val, sizeof(middle_type));
     if(outermost.get_dimensionality() == 0){
       assert(max_outermost_val == 1);
     }
-    for(int _i = 0; _i < max_outermost_val; _i++){
-      indexed_tensor[_i] = middle_type();
-    }
+    indexed_tensor = new middle_type[max_outermost_val];
     for(auto &nnz : base){
       uint64_t outer_index = 0;
       if(outermost.get_dimensionality() > 0){
@@ -875,13 +875,10 @@ public:
 
   InputTensorMap3D(ListTensor<DT> &base, BoundedPosition outermost, BoundedPosition middle, BoundedPosition lowest, uint64_t max_outermost_val){
       assert(base.get_shape() != nullptr);
-    indexed_tensor = (outermost_type)calloc(max_outermost_val, sizeof(middle_type));
     if(outermost.get_dimensionality() == 0){
       assert(max_outermost_val == 1);
     }
-    for(int _i = 0; _i < max_outermost_val; _i++){
-      indexed_tensor[_i] = middle_type();
-    }
+    indexed_tensor = new middle_type[max_outermost_val];
     for(NNZNode<DT>* current = base.get_head(); current != nullptr; current = current->get_next()){
       uint64_t outer_index = 0;
       if(outermost.get_dimensionality() > 0){
@@ -907,9 +904,12 @@ public:
   }
   void destroy(){
       for(int i = 0; i < max_outermost_val; i++){
-          indexed_tensor[i].clear();
+          for(auto &pair : indexed_tensor[i]){
+              pair.second.clear();
+              pair.second.shrink_to_fit();
+          }
       }
-      free(this->indexed_tensor);
+      delete[] indexed_tensor;
   }
 };
 
@@ -933,14 +933,16 @@ public:
         groups.reserve(max_rows>>2);
         for(auto &nnz : base){
             uint64_t group_index = nnz.get_coords().gather_linearize(group_coords);
+            auto modified_nnz = NNZ<typename InnerTensorType::data_type>(nnz.get_data(),
+                                                nnz.get_coords().remove(group_coords));
             auto it = groups.find(group_index);
             if(it != groups.end()){
-                it->second.push_nnz(nnz);
+                it->second.push_nnz(modified_nnz);
             } else {
-                InnerTensorType new_inner(base.get_dimensionality() - group_coords.get_dimensionality());
+                InnerTensorType new_inner(modified_nnz.get_dimensionality());
                 new_inner.set_shape(inner_shape);
-                new_inner.push_nnz(nnz);
-                groups[group_index] = new_inner;
+                new_inner.push_nnz(modified_nnz);
+                groups.insert({group_index, new_inner});
             }
         }
         this->shape = base.get_shape();
@@ -1001,7 +1003,7 @@ public:
             std::vector<int>const & inner_shape = modified_nnz.get_shape();
             new_inner.set_shape(inner_shape);
             new_inner.push_nnz(modified_nnz);
-            groups[group_index] = new_inner;
+            groups.insert({group_index, new_inner});
         }
     }
     //TODO: fix this, nnz given to recursive call shouldn't have the first_group_coords in it anymore.
@@ -1023,7 +1025,7 @@ public:
                 modified_nnz.get_shape();
             new_inner.set_shape(inner_shape);
             new_inner.push_nnz(modified_nnz, further_group_coords...);
-            groups[group_index] = new_inner;
+            groups.insert({group_index, new_inner});
         }
     }
     InnerTensorType& operator[](uint64_t index){
@@ -1069,6 +1071,12 @@ public:
         keys.clear();
         keys.reserve(groups.size());
         keys.insert(keys.end(), keys_begin(), keys_end());
+    }
+    void destroy(){
+        for(auto &p : groups){
+            p.second.destroy();
+        }
+
     }
 };
 
