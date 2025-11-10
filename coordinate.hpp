@@ -924,10 +924,10 @@ public:
       }
     }
   }
-  CompactCordinate(const BoundedCoordinate &cord) {
+  CompactCordinate(const BoundedCoordinate &cord, ManagedHeap& heap) {
     int dimensionality = cord.get_dimensionality();
     this->dimensionality = dimensionality;
-    coords = (uint32_t *)calloc(dimensionality, sizeof(uint32_t));
+    coords = (uint32_t *)heap.alloc(dimensionality * sizeof(uint32_t));
     for (int i = 0; i < dimensionality; i++) {
       coords[i] = cord.get_coordinate(i);
     }

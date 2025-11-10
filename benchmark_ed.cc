@@ -44,6 +44,8 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
                                    .get_coords()
                                    .gather(BoundedPosition({0}))
                                    .get_bounded();
+  int* outer_shape = new int[2];
+  BoundedCoordinate(i_sample, j_sample).get_shape(outer_shape);
   ispace_0.insert(ispace_0_right.begin(), ispace_0_right.end());
   int num_workers = std::thread::hardware_concurrency();
   std::vector<ListTensor<ListTensor<double>>> thread_results(num_workers);
@@ -80,15 +82,17 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
   for (int i = 1; i < num_workers; i++) {
     thread_results[0].concatenate(thread_results[i]);
   }
+  thread_results[0].set_shape(outer_shape);
   std::chrono::high_resolution_clock::time_point t1 =
       std::chrono::high_resolution_clock::now();
   auto time_span =
       std::chrono::duration_cast<std::chrono::duration<double>>(t1 - t0);
   std::cout << "Time for third multiply: " << time_span.count() << std::endl;
-  std::cout << "Got final result with " << thread_results[0].run_through_nnz()
+  ListTensor<double> final_result = thread_results[0].template flatten<double>();
+  std::cout << "Got final result with " << final_result.run_through_nnz()
             << " nnzs" << std::endl;
   std::ofstream outfile("result_eq0.tns");
-  outfile << thread_results[0].to_string();
+  outfile << final_result.to_string();
 }
 
 void run_eq0_unfused(FastccTensor<double> &g0, FastccTensor<double> &g1,
@@ -131,6 +135,9 @@ void run_eq0_unfused(FastccTensor<double> &g0, FastccTensor<double> &g1,
     std::cout << "Time for third multiply: " << time_span.count() << std::endl;
     std::cout << "result has " << result.run_through_nnz() << " nnzs"
               << std::endl;
+    std::ofstream outfile("result_eq0_unfused.tns");
+    outfile << result.to_string();
+
     exit(0);
   } else {
     int stat;
@@ -211,7 +218,7 @@ int main() {
   FastccTensor<double> g1 = FastccTensor<double>("./g_i2_i1_k1.tns", false);
   g1._infer_dimensionality();
   g1._infer_shape();
-  run_eq0_fused(g0, g1, c);
+  //run_eq0_fused(g0, g1, c);
   run_eq0_unfused(g0, g1, c);
 
   //FastccTensor<double> their_result = FastccTensor<double>("./I_i1_m2_k1_a1.tns", false);

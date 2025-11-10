@@ -74,6 +74,47 @@ public:
           tail = new_node;
       }
   }
+  template <class OTHER> ListTensor<OTHER> flatten(){
+      ListTensor<OTHER> result;
+        for (NNZNode<DT> *current = head; current != nullptr;
+             current = current->get_next()) {
+            if constexpr (std::is_same<DT, ListTensor<OTHER>>::value) {
+                // If I am of type ListTensor<ListTensor<OTHER>> then I don't need to flatten the child
+                for (NNZNode<OTHER> *innode = current->get_data().get_head(); innode != nullptr;
+                     innode = innode->get_next()) {
+                    BoundedCoordinate parent_cord = current->get_nnz().get_cord().get_bounded(this->get_shape());
+                    BoundedCoordinate child_cord = innode->get_nnz().get_cord().get_bounded(current->get_data().get_shape());
+                    BoundedCoordinate combined_cord = BoundedCoordinate(parent_cord, child_cord);
+                    result.push_nnz(innode->get_data(), combined_cord);
+                    if(current == head){
+                        int result_dimensionality = combined_cord.get_dimensionality();
+                        int* result_shape = new int[result_dimensionality];
+                        combined_cord.get_shape(result_shape);
+                        result.set_shape(result_shape);
+                    }
+                }
+            }
+            else if constexpr (std::is_same<DT, ListTensor>::value) {
+                // If I am of type ListTensor<ListTensor<ListTensor<...OTHER>>> then I need to flatten each chilld.
+                ListTensor<OTHER> inner = current->get_data().template flatten<OTHER>();
+                for (NNZNode<OTHER> *innode = inner->get_data().get_head(); innode != nullptr;
+                     innode = innode->get_next()) {
+                    BoundedCoordinate parent_cord = current->get_nnz().get_cord().get_bounded(this->get_shape());
+                    BoundedCoordinate child_cord = innode->get_nnz().get_cord().get_bounded(current->get_data().get_shape());
+                    BoundedCoordinate combined_cord = BoundedCoordinate(parent_cord, child_cord);
+                    result.push_nnz(innode->get_data(), combined_cord);
+                    if(current == head){
+                        int result_dimensionality = combined_cord.get_dimensionality();
+                        int* result_shape = new int[result_dimensionality];
+                        combined_cord.get_shape(result_shape);
+                        result.set_shape(result_shape);
+                    }
+                }
+                inner.destroy();
+            }
+        }
+        return result;
+  }
   void push_nnz(NNZ<DT> &nnz) {
     this->push_nnz(nnz.get_data(), CompactCordinate(nnz.get_coords(), *this->my_own_heap));
   }
