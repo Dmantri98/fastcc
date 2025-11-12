@@ -26,6 +26,7 @@ private:
   int dimensionality = 42;
 
 public:
+  using nnz_type = CompactNNZ<DT>;
   using iterator = typename std::vector<NNZ<DT>>::iterator;
   using value_type = typename std::vector<NNZ<DT>>::value_type;
   iterator begin() { return nonzeros.begin(); }
@@ -615,7 +616,6 @@ template <class RES, class RIGHT>
     //}
     left_indexed = new TileIndexedTensor<RES>(*this, left_contr, tile_size);
     right_indexed = new TileIndexedTensor<RES>(other, right_contr, tile_size);
-    std::cout<<"Indexing done"<<std::endl;
     uint64_t left_inner_max = left_indexed->tile_size;
     uint64_t right_inner_max = right_indexed->tile_size;
 
@@ -624,10 +624,9 @@ template <class RES, class RIGHT>
     ListTensor<RES>* thread_local_results = (ListTensor<RES>*) malloc(num_workers * sizeof(ListTensor<RES>));
     for (int _iter = 0; _iter < num_workers; _iter++) {
       thread_local_accumulators.push_back(
-          TileAccumulator<RES>(left_inner_max, right_inner_max, _iter));
+          TileAccumulator<RES>(left_inner_max, right_inner_max));
       thread_local_results[_iter] = ListTensor<RES>(result_dimensionality);
     }
-    std::cout<<"Gonna run contraction loop"<<std::endl;
 
 
     for (int i = 0; i < left_indexed->num_tiles(); i++){
@@ -660,20 +659,22 @@ template <class RES, class RIGHT>
       }
     }
     executor.run(taskflow).wait();
-    std::cout<<"contraction loop done"<<std::endl;
 
     ListTensor<RES>& result_tensor = thread_local_results[0];
+    thread_local_accumulators[0].destroy();
     for (int iter = 1; iter < num_workers; iter++) {
       result_tensor.concatenate(thread_local_results[iter]);
+      thread_local_accumulators[iter].destroy();
     }
     int* res_shape = new int[result_dimensionality];
     auto left = sample_left.remove(left_contr);
-    auto right = sample_left.remove(right_contr);
+    auto right = sample_right.remove(right_contr);
     BoundedCoordinate res_cord = BoundedCoordinate(left, right);
     res_cord.get_shape(res_shape);
     result_tensor.set_shape(res_shape);
     left_indexed->destroy();
     right_indexed->destroy();
+    std::cout<<"Gonna return result with "<<result_tensor.compute_nnz_count()<<" non-zeros"<<std::endl;
     return result_tensor;
   }
 

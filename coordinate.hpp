@@ -898,6 +898,13 @@ public:
       }
     }
   }
+  CompactCordinate(const CompactCordinate& other, ManagedHeap& heap) {
+      // Copy constructor but on a different heap.
+    this->dimensionality = other.dimensionality;
+    this->coords = (uint32_t *)heap.alloc(dimensionality * sizeof(uint32_t));
+    memcpy(this->coords, other.coords, dimensionality * sizeof(uint32_t));
+  }
+
   CompactCordinate(uint64_t leftint, BoundedCoordinate const &left_sample,
                    uint64_t rightint, BoundedCoordinate const &right_sample, ManagedHeap& heap) {
     int dimensionality =

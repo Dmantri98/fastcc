@@ -20,6 +20,12 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
   //        g0(u1, u2, k1) * c[i1](u1, a1) = I0(u2, k1, a1)
   //        I0(u2, k1, a1) * c[i2](u2, a2) = I1(k1, a1, a2)
   //        g1[i2][i1](k1) * I1(k1, a1, a2) = R[i1,i2](a1, a2)
+  //or 
+  // g0(u1, u2, k1) * c(i1, u1, a1) = I0(u2, k1, i1, a1)
+  // for i1 in i0-2
+  //    for i2 in c0 and g1-0
+  //        I0[i1](u2, k1, a1) * c[i2](u2, a2) = I1(k1, a1, a2) // Indexing cost increases because of i2 for tensor I0
+  //        g1[i2][i1](k1) * I1(k1, a1, a2) = R[i1,i2](a1, a2)
 
   int tile_size = 512;
   GroupedTensor<GroupedTensor<ListTensor<double>>> gg1 =
@@ -28,12 +34,10 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
   GroupedTensor<ListTensor<double>> gc0 =
       GroupedTensor<ListTensor<double>>(c, BoundedPosition({0}));
   ListTensor<double> lg0 = ListTensor<double>(g0);
-
-  std::vector<uint64_t> ispace_0_left, ispace_0_right;
+  ListTensor<double> lc = ListTensor<double>(c);
+  std::vector<uint64_t> ispace_0_left;
   gc0.get_keys(ispace_0_left);
-  gg1.get_keys(ispace_0_right);
-  std::unordered_set<uint64_t> ispace_0(ispace_0_left.begin(),
-                                        ispace_0_left.end());
+
   BoundedCoordinate i_sample = c.get_nonzeros()
                                    .front()
                                    .get_coords()
@@ -46,13 +50,22 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
                                    .get_bounded();
   int* outer_shape = new int[2];
   BoundedCoordinate(i_sample, j_sample).get_shape(outer_shape);
-  ispace_0.insert(ispace_0_right.begin(), ispace_0_right.end());
-  int num_workers = std::thread::hardware_concurrency();
+  //int num_workers = std::thread::hardware_concurrency();
+  int num_workers = 1;
   std::vector<ListTensor<ListTensor<double>>> thread_results(num_workers);
-  tf::Taskflow taskflow;
-  tf::Executor executor(num_workers);
+  //tf::Taskflow taskflow;
+  //tf::Executor executor(num_workers);
+  __itt_resume();
   std::chrono::high_resolution_clock::time_point t0 =
       std::chrono::high_resolution_clock::now();
+  ListTensor<double> i0 = lg0.template multiply_3d<double>(
+      lc, {}, {0}, {1, 2}, {}, {1}, {0, 2});
+  FastccTensor<double> temp_i0 = i0.to_tensor();
+  i0.destroy();
+  GroupedTensor<ListTensor<double>> gi0 =
+      GroupedTensor<ListTensor<double>>(temp_i0, BoundedPosition({2}));
+  std::vector<uint64_t> ispace_0;
+  gi0.get_keys(ispace_0);
   for (int i : ispace_0) {
     std::vector<uint64_t> jspace_0_left = ispace_0_left, jspace_0_right;
     GroupedTensor<ListTensor<double>> &g1_slice = gg1[i];
@@ -60,39 +73,36 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
     std::unordered_set<uint64_t> jspace_0(jspace_0_left.begin(),
                                           jspace_0_left.end());
     jspace_0.insert(jspace_0_right.begin(), jspace_0_right.end());
+    ListTensor<double> &gi0_slice = gi0[i];
     for (int j : jspace_0) {
-      // std::cout<<"[Inner loop]"<<std::endl;
-      taskflow.emplace([&, i, j]() {
-        int my_id = executor.this_worker_id();
-        ListTensor<double> i0 = lg0.template multiply_3d<double>(
-            gc0[i], {}, {0}, {1, 2}, {}, {0}, {1});
-        ListTensor<double> i1 = i0.template multiply_3d<double>(
-            gc0[j], {}, {0}, {1, 2}, {}, {0}, {1});
+      //taskflow.emplace([&, i, j]() {
+        //int my_id = executor.this_worker_id();
+        ListTensor<double> i1 = gi0_slice.template multiply_3d<double>(
+            gc0[j], {}, {0}, {1, 2}, {}, {0}, {1}); // 21% of the time in total.
         ListTensor<double> &g11 = g1_slice[j];
         auto r_ij =
             g11.template multiply_3d<double>(i1, {}, {0}, {}, {}, {0}, {1, 2});
-        i0.destroy();
         i1.destroy();
-        // std::cout<<"[End of inner loop]"<<std::endl;
-        thread_results[my_id].push_nnz(r_ij, i, i_sample, j, j_sample);
-      });
+        //thread_results[my_id].push_nnz(r_ij, i, i_sample, j, j_sample);
+        thread_results[0].push_nnz(r_ij, i, i_sample, j, j_sample);
+      //});
     }
   }
-  executor.run(taskflow).wait();
-  for (int i = 1; i < num_workers; i++) {
-    thread_results[0].concatenate(thread_results[i]);
-  }
+  //executor.run(taskflow).wait();
+  //for (int i = 1; i < num_workers; i++) {
+  //  thread_results[0].concatenate(thread_results[i]);
+  //}
   thread_results[0].set_shape(outer_shape);
+  __itt_pause();
   std::chrono::high_resolution_clock::time_point t1 =
       std::chrono::high_resolution_clock::now();
   auto time_span =
       std::chrono::duration_cast<std::chrono::duration<double>>(t1 - t0);
-  std::cout << "Time for third multiply: " << time_span.count() << std::endl;
+  std::cout << "Time for fused multiply: " << time_span.count() << std::endl;
   ListTensor<double> final_result = thread_results[0].template flatten<double>();
   std::cout << "Got final result with " << final_result.run_through_nnz()
             << " nnzs" << std::endl;
-  std::ofstream outfile("result_eq0.tns");
-  outfile << final_result.to_string();
+  //outfile << final_result.to_string();
 }
 
 void run_eq0_unfused(FastccTensor<double> &g0, FastccTensor<double> &g1,
@@ -106,6 +116,7 @@ void run_eq0_unfused(FastccTensor<double> &g0, FastccTensor<double> &g1,
     g1.destroy();
     c.destroy();
     std::cout << "Made list tensors" << std::endl;
+  __itt_resume();
     std::chrono::high_resolution_clock::time_point t0 =
         std::chrono::high_resolution_clock::now();
     ListTensor<double> int0 =
@@ -133,10 +144,9 @@ void run_eq0_unfused(FastccTensor<double> &g0, FastccTensor<double> &g1,
     time_span =
         std::chrono::duration_cast<std::chrono::duration<double>>(t5 - t4);
     std::cout << "Time for third multiply: " << time_span.count() << std::endl;
+  __itt_pause();
     std::cout << "result has " << result.run_through_nnz() << " nnzs"
               << std::endl;
-    std::ofstream outfile("result_eq0_unfused.tns");
-    outfile << result.to_string();
 
     exit(0);
   } else {

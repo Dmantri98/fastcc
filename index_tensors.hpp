@@ -54,6 +54,7 @@ template <class DT> class ListTensor {
 
 public:
   using data_type = DT;
+  using nnz_type = CompactNNZ<DT>;
   ListTensor(int dimensionality = 0):dimensionality(dimensionality) {
           //my_own_heap = new ManagedHeap(1<<29); // 256 MB heap
           my_own_heap = new ManagedHeap(1<<10); // 1KB heap
@@ -235,6 +236,34 @@ public:
   void destroy(){
       delete[] shape;
       delete my_own_heap;
+  }
+
+  class Iterator {
+    NNZNode<DT>* current;
+    public:
+    using iterator_category = std::input_iterator_tag;
+    using value_type = CompactNNZ<DT>;
+    using difference_type = std::ptrdiff_t;
+    using pointer = CompactNNZ<DT>*;
+    using reference = CompactNNZ<DT>&;
+
+    Iterator(NNZNode<DT>* start) : current(start) {}
+    bool operator!=(const Iterator& other) const {
+        return current != other.current;
+    }
+    CompactNNZ<DT> operator*() const {
+        return *current;
+    }
+    Iterator& operator++() {
+        current = current->get_next();
+        return *this;
+    }
+  };
+  Iterator begin() {
+    return Iterator(head);
+  }
+  Iterator end() {
+    return Iterator(nullptr);
   }
 };
 
@@ -475,10 +504,7 @@ public:
       span *= (cord + 1);
     }
     this->ntiles = (span / tile_size) + (span % tile_size != 0);
-    this->indexed_tensor = (middle_map *)calloc(this->ntiles, sizeof(middle_map));
-    for(int i = 0; i < this->ntiles; i++){
-        indexed_tensor[i] = middle_map();
-    }
+    this->indexed_tensor = new middle_map[this->ntiles];
     int num_threads = 1;
     //int num_threads = std::min((uint64_t)this->ntiles, (uint64_t)std::thread::hardware_concurrency()/8);
     //if( num_threads == 0){
@@ -519,10 +545,11 @@ public:
       span *= (cord + 1);
     }
     this->ntiles = (span / tile_size) + (span % tile_size != 0);
-    this->indexed_tensor = (middle_map *)calloc(this->ntiles, sizeof(middle_map));
-    for(int i = 0; i < this->ntiles; i++){
-        indexed_tensor[i] = middle_map();
-    }
+    this->indexed_tensor = new middle_map[this->ntiles];
+    //this->indexed_tensor = (middle_map *)calloc(this->ntiles, sizeof(middle_map));
+    //for(int i = 0; i < this->ntiles; i++){
+    //    indexed_tensor[i] = middle_map();
+    //}
     int num_threads = std::min((uint64_t)this->ntiles, (uint64_t)std::thread::hardware_concurrency()/4);
     if( num_threads == 0){
         num_threads = 1;
@@ -560,7 +587,7 @@ public:
   }
   uint64_t num_tiles() { return this->ntiles; }
   void destroy(){
-      free(this->indexed_tensor);
+      delete[] indexed_tensor;
   }
 };
 
@@ -991,6 +1018,7 @@ public:
     using data_type = typename InnerTensorType::data_type;
     // this gets called only when the InnerTensorType is NOT GroupedTensor.
     GroupedTensor(FastccTensor<typename InnerTensorType::data_type> &base, BoundedPosition group_coords): group_coords(group_coords){
+        //TODO: Templetize the base tensor so we can get ListTensor constructor for free.
         // needs InnerTensorType to support push_nnz(NNZ<DT>&) and constructor with dimensionality and set_shape.
         base._infer_dimensionality();
         base._infer_shape();
