@@ -15,7 +15,7 @@ template <class DT> class CompactNNZ {
 public:
   CompactNNZ(DT data, CompactCordinate cord) : data(data), cord(cord) {}
   DT get_data() const { return data; }
-  CompactCordinate get_cord() const { return cord; }
+  CompactCordinate get_coords() const { return cord; }
   std::string to_string() {
     if constexpr (std::is_class<DT>::value) {
       return cord.to_string() + ": " + data.to_string();
@@ -38,7 +38,7 @@ public:
   NNZNode<DT> *get_next() { return next; }
   void set_next(NNZNode<DT> *next) { this->next = next; }
   CompactNNZ<DT>const & get_nnz() { return nnz; }
-  int get_dimensionality() { return nnz.get_cord().get_dimensionality(); }
+  int get_dimensionality() { return nnz.get_coords().get_dimensionality(); }
   std::string to_string() { return nnz.to_string(); }
   DT get_data(){ return nnz.get_data();}
 };
@@ -83,8 +83,8 @@ public:
                 // If I am of type ListTensor<ListTensor<OTHER>> then I don't need to flatten the child
                 for (NNZNode<OTHER> *innode = current->get_data().get_head(); innode != nullptr;
                      innode = innode->get_next()) {
-                    BoundedCoordinate parent_cord = current->get_nnz().get_cord().get_bounded(this->get_shape());
-                    BoundedCoordinate child_cord = innode->get_nnz().get_cord().get_bounded(current->get_data().get_shape());
+                    BoundedCoordinate parent_cord = current->get_nnz().get_coords().get_bounded(this->get_shape());
+                    BoundedCoordinate child_cord = innode->get_nnz().get_coords().get_bounded(current->get_data().get_shape());
                     BoundedCoordinate combined_cord = BoundedCoordinate(parent_cord, child_cord);
                     result.push_nnz(innode->get_data(), combined_cord);
                     if(current == head){
@@ -137,6 +137,27 @@ public:
   int* get_shape(){ // the pointer she told you not to worry about
       return shape;
   }
+  void _infer_shape(){
+      if(shape != nullptr){
+          return;
+      }
+      int *shape = new int[this->get_dimensionality()];
+      for(int i = 0; i < this->get_dimensionality(); i++){
+          shape[i] = 0;
+      }
+      for (NNZNode<DT> *current = head; current != nullptr;
+           current = current->get_next()) {
+          CompactCordinate const &cord = current->get_nnz().get_coords();
+          for(int i = 0; i < cord.get_dimensionality(); i++){
+              if(cord.get_at(i) + 1 > shape[i]){
+                  shape[i] = cord.get_at(i) + 1;
+              }
+          }
+      }
+  }
+  int * get_shape_ref() {
+      return shape;
+  }
   NNZNode<DT>* get_head(){ // not safe, but when you really need head
       return head;
   }
@@ -179,7 +200,7 @@ public:
               exit(1);
           }
       }
-      return current->get_nnz().get_cord();
+      return current->get_nnz().get_coords();
   }
   int get_dimensionality(){
       if(this->dimensionality == 0){
@@ -218,14 +239,14 @@ public:
   ListTensor<RES> outer_product(ListTensor<OTHER>& other, BoundedPosition left_batch, BoundedPosition left_ex, BoundedPosition right_batch, BoundedPosition right_ex);
 
   template<class RES, class OTHER>
-  ListTensor<RES> fastcc_multiply(ListTensor<OTHER>& other, BoundedPosition left_contr, BoundedPosition right_contr, int tile_size=512);
+  ListTensor<RES> fastcc_multiply(ListTensor<OTHER>& other, BoundedPosition left_contr, BoundedPosition right_contr, int tile_size);
 
   FastccTensor<DT> to_tensor() {
       FastccTensor<DT> result;
       for (NNZNode<DT> *current = head; current != nullptr;
            current = current->get_next()) {
           NNZ<DT> nnz = NNZ<DT>(current->get_nnz().get_data(),
-                                current->get_nnz().get_cord().as_coordinate());
+                                current->get_nnz().get_coords().as_coordinate());
           result.get_nonzeros().push_back(nnz);
       }
       assert(this->compute_nnz_count() == result.get_size());
@@ -252,7 +273,7 @@ public:
         return current != other.current;
     }
     CompactNNZ<DT> operator*() const {
-        return *current;
+        return current->get_nnz();
     }
     Iterator& operator++() {
         current = current->get_next();
@@ -337,7 +358,7 @@ public:
     return this->coords.get_dimensionality();
   }
   int get_index(int dim) { return coords.get_index(dim); }
-  DT get_data() { return data; }
+  DT get_data() const { return data; }
   void set_zero();
   void operator+=(DT other) {
     data += other;
@@ -346,7 +367,7 @@ public:
     }
   }
 
-  CoOrdinate &get_coords() { return coords; }
+  CoOrdinate& get_coords() { return coords; }
 
   // Constructor for a given value and coordinates
   NNZ(DT data, int dimensionality, int *coords)
@@ -421,9 +442,9 @@ public:
       uint64_t outer_index = 0;
       uint64_t inner_index = 0;
       if (index_coords.get_dimensionality() > 0) {
-              outer_index = current->get_nnz().get_cord().gather_linearize(
+              outer_index = current->get_nnz().get_coords().gather_linearize(
                   index_coords, base.get_shape());
-              inner_index = current->get_nnz().get_cord().remove_linearize(
+              inner_index = current->get_nnz().get_coords().remove_linearize(
                   index_coords, removed_shape);
       }
       auto lowest_iter = indexed_tensor.find(outer_index);
@@ -513,11 +534,11 @@ public:
 //#pragma omp parallel num_threads(num_threads) shared(indexed_tensor)
     for (NNZNode<DT> *current = base_tensor.get_head(); current != nullptr;
          current = current->get_next()) {
-      uint64_t remaining = current->get_nnz().get_cord().remove_linearize(index_coords, removed_shape);
+      uint64_t remaining = current->get_nnz().get_coords().remove_linearize(index_coords, removed_shape);
       uint64_t tile = remaining / this->tile_size;
       if (tile % num_threads != omp_get_thread_num())
           continue;
-      uint64_t contraction_index = current->get_nnz().get_cord().gather_linearize(index_coords, base_tensor.get_shape());
+      uint64_t contraction_index = current->get_nnz().get_coords().gather_linearize(index_coords, base_tensor.get_shape());
       uint64_t inner = remaining % this->tile_size;
       DT data = current->get_nnz().get_data();
       middle_map &middle_slice = indexed_tensor[tile];
@@ -605,6 +626,39 @@ public:
   iterator begin() { return indexed_tensor.begin(); }
   iterator end() { return indexed_tensor.end(); }
 
+  IndexedTensor(ListTensor<DT> &base_tensor, CoOrdinate index_coords) {
+    base_tensor._infer_shape();
+    shape = base_tensor.get_shape_ref();
+    BoundedPosition filter_pos =
+        BoundedPosition(index_coords.begin(), index_coords.end());
+    int max_indexed_shape = 0;
+    for (auto &icord : index_coords) {
+      max_indexed_shape =
+          shape[icord] > max_indexed_shape ? shape[icord] : max_indexed_shape;
+    }
+    indexed_tensor.reserve(max_indexed_shape);
+    uint64_t nnz_count = 0, inserted_count = 0;
+    for(NNZNode<DT>* current = base_tensor.get_head(); current != nullptr;
+         current = current->get_next()) {
+        nnz_count++;
+      BoundedCoordinate full_coordinate = current->get_nnz().get_coords().get_bounded(shape);
+      //std::cout<<"Full coord: "<<full_coordinate.to_string()<<std::endl;
+      //std::cout<<"Filter pos: "<<filter_pos.to_string()<<std::endl;
+      BoundedCoordinate index = full_coordinate.gather(filter_pos);
+      //std::cout<<"Index coord: "<<index.to_string()<<std::endl;
+      BoundedCoordinate remaining = full_coordinate.remove(filter_pos);
+      //std::cout<<"Remaining coord: "<<remaining.to_string()<<std::endl;
+      auto it = indexed_tensor.find(index);
+      if (it != indexed_tensor.end()) {
+        it->second.push_back({remaining, current->get_nnz().get_data()});
+      } else {
+        indexed_tensor[index] = {{remaining, current->get_nnz().get_data()}};
+        inserted_count++;
+      }
+    }
+    std::cout<<"Indexed tensor created with "<<inserted_count<<" keys from "<<nnz_count<<" nonzeros."<<std::endl;
+  }
+
   IndexedTensor(FastccTensor<DT> &base_tensor, CoOrdinate index_coords) {
     base_tensor._infer_shape();
     shape = base_tensor.get_shape_ref();
@@ -629,7 +683,7 @@ public:
     }
   }
 
- 
+
   DT get_valat(CoOrdinate index_coords, CoOrdinate rem_coords) {
     BoundedCoordinate remaining_coords = rem_coords.get_bounded();
     auto it = indexed_tensor.find(index_coords.get_bounded());
@@ -666,6 +720,7 @@ public:
     if (indexed_tensor.size() != other.indexed_tensor.size()) {
       std::cerr << "Size mismatch, left was " << indexed_tensor.size()
                 << ", right was " << other.indexed_tensor.size() << std::endl;
+      assert(false);
       return false;
     }
     for (auto &entry : indexed_tensor) {
@@ -818,6 +873,9 @@ public:
       }
     }
   }
+  void destroy(){
+      free(this->data_accumulator);
+  }
 };
 
 template <class DT> class TileAccumulatorMap {
@@ -864,24 +922,23 @@ private:
   DT *data_accumulator;
   uint8_t *bitmask;
   uint64_t *active_positions;
-  int pos_iter = 0;
+  uint64_t pos_iter = 0;
   int global_count = 0;
   int num_tiles = 1;
-  int left_tile_dim = 0;
-  int right_tile_dim = 0;
+  uint64_t left_tile_dim = 0;
+  uint64_t right_tile_dim = 0;
   int left_tile_index = 0;
   int right_tile_index = 0;
-  ManagedHeap *my_heap = nullptr;
 
 public:
   TileAccumulator(int left_tile_dim, int right_tile_dim)
       : left_tile_dim(left_tile_dim), right_tile_dim(right_tile_dim) {
     int tile_area = left_tile_dim * right_tile_dim;
     assert(((right_tile_dim & (right_tile_dim - 1)) == 0));
-    my_heap = new ManagedHeap(left_tile_dim * right_tile_dim * (sizeof(DT) + sizeof(uint8_t) + sizeof(uint64_t)));
-    this->data_accumulator = (DT *)my_heap->alloc(tile_area * sizeof(DT));
-    this->bitmask = (uint8_t *)my_heap->alloc((tile_area / 8 + 1)*sizeof(uint8_t));
-    this->active_positions = (uint64_t *)my_heap->alloc(tile_area*sizeof(uint64_t));
+    //my_heap = new ManagedHeap(left_tile_dim * right_tile_dim * (sizeof(DT) + sizeof(uint8_t) + sizeof(uint64_t)));
+    this->data_accumulator = (DT *)calloc(tile_area, sizeof(DT));
+    this->bitmask = (uint8_t *)calloc((tile_area / 8 + 1), sizeof(uint8_t));
+    this->active_positions = (uint64_t *)calloc(tile_area, sizeof(uint64_t));
   }
   void reset_accumulator(int left_tile_index, int right_tile_index) {
     this->left_tile_index = left_tile_index;
@@ -901,8 +958,8 @@ public:
   void drain_into(TensorType &result_tensor, BCType& sample_left,
              BCType& sample_right) {
     for (int iter = 0; iter < pos_iter; iter++) {
-      int i = active_positions[iter] >> int(log(right_tile_dim));
-      int j = active_positions[iter] & (right_tile_dim - 1);
+      uint64_t i = active_positions[iter] >> uint64_t(log(right_tile_dim));
+      uint64_t j = active_positions[iter] & (right_tile_dim - 1);
       uint64_t left_index = this->left_tile_index * left_tile_dim + i;
           //left_indexed.get_linear_index(this->left_tile_index, i);
       uint64_t right_index = this->right_tile_index * right_tile_dim + j;
@@ -923,7 +980,9 @@ public:
 
   }
   void destroy(){
-      delete my_heap;
+      free(this->data_accumulator);
+      free(this->bitmask);
+      free(this->active_positions);
   }
 };
 
@@ -975,15 +1034,15 @@ public:
     for(NNZNode<DT>* current = base.get_head(); current != nullptr; current = current->get_next()){
       uint64_t outer_index = 0;
       if(outermost.get_dimensionality() > 0){
-        outer_index = current->get_nnz().get_cord().gather_linearize(outermost, base.get_shape());
+        outer_index = current->get_nnz().get_coords().gather_linearize(outermost, base.get_shape());
       }
       uint64_t middle_index = DNE;
       if(middle.get_dimensionality() > 0){
-        middle_index = current->get_nnz().get_cord().gather_linearize(middle, base.get_shape());
+        middle_index = current->get_nnz().get_coords().gather_linearize(middle, base.get_shape());
       }
       uint64_t lowest_index = DNE;
       if(lowest.get_dimensionality() > 0){
-        lowest_index = current->get_nnz().get_cord().gather_linearize(lowest, base.get_shape());
+        lowest_index = current->get_nnz().get_coords().gather_linearize(lowest, base.get_shape());
       }
       middle_type &middle_slice = indexed_tensor[outer_index];
       auto lowest_iter = middle_slice.find(middle_index);

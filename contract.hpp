@@ -140,7 +140,7 @@ public:
 template <class RES, class RIGHT>
   ListTensor<RES>
   fastcc_multiply(FastccTensor<RIGHT> &other, CoOrdinate left_contr,
-                                 CoOrdinate right_contr, int tile_size = 100) {
+                                 CoOrdinate right_contr, int tile_size = 256) {
     // for l_T
     //   for r_T
     //      for c
@@ -178,7 +178,7 @@ template <class RES, class RIGHT>
     uint64_t left_inner_max = left_indexed->tile_size;
     uint64_t right_inner_max = right_indexed->tile_size;
 
-    std::vector<TileAccumulatorDense<DT>> thread_local_accumulators; //TODO change to RES
+    std::vector<TileAccumulatorDense<RES>> thread_local_accumulators; //TODO change to RES
 
     ListTensor<RES>* thread_local_results = (ListTensor<RES>*) malloc(num_workers * sizeof(ListTensor<RES>));
     for (int _iter = 0; _iter < num_workers; _iter++) {
@@ -594,37 +594,37 @@ template <class RES, class RIGHT>
     int result_dimensionality =
         this->get_dimensionality() + other.get_dimensionality() -
         (left_contr.get_dimensionality() + right_contr.get_dimensionality());
-    BoundedCoordinate sample_left = this->get_cord_at(0).get_bounded(this->get_shape());
-    BoundedCoordinate sample_right = other.get_cord_at(0).get_bounded(other.get_shape());
-    //int num_workers = std::thread::hardware_concurrency() / 4;
-    int num_workers = 1;
+    BoundedCoordinate sample_left = this->get_cord_at(0).get_bounded(this->get_shape()).remove(left_contr);
+    BoundedCoordinate sample_right = other.get_cord_at(0).get_bounded(other.get_shape()).remove(right_contr);
+    assert((tile_size & (tile_size - 1)) == 0); // tile size must be power of 2
+    int num_workers = std::thread::hardware_concurrency() / 4;
     tf::Taskflow taskflow;
     tf::Executor executor(num_workers);
 
     TileIndexedTensor<RES>* left_indexed = nullptr;
     TileIndexedTensor<RES>* right_indexed = nullptr; //TODO change to RIGHT
-    //omp_set_nested(1);
-//#pragma omp parallel num_threads(2)
-    //{
-    //    if(omp_get_thread_num() == 0){
-    //        left_indexed = new TileIndexedTensor<RES>(*this, left_contr, tile_size);
-    //    }
-    //    else{
-    //        right_indexed = new TileIndexedTensor<RES>(other, right_contr, tile_size); //TODO same as above
-    //    }
+    omp_set_nested(1);
+#pragma omp parallel num_threads(2)
+    {
+        if(omp_get_thread_num() == 0){
+            left_indexed = new TileIndexedTensor<RES>(*this, left_contr, tile_size);
+        }
+        else{
+            right_indexed = new TileIndexedTensor<RES>(other, right_contr, tile_size); //TODO same as above
+        }
 
-    //}
+    }
     left_indexed = new TileIndexedTensor<RES>(*this, left_contr, tile_size);
     right_indexed = new TileIndexedTensor<RES>(other, right_contr, tile_size);
     uint64_t left_inner_max = left_indexed->tile_size;
     uint64_t right_inner_max = right_indexed->tile_size;
 
-    std::vector<TileAccumulator<RES>> thread_local_accumulators; //TODO change to RES
+    std::vector<TileAccumulatorDense<RES>> thread_local_accumulators; //TODO change to RES
 
     ListTensor<RES>* thread_local_results = (ListTensor<RES>*) malloc(num_workers * sizeof(ListTensor<RES>));
     for (int _iter = 0; _iter < num_workers; _iter++) {
       thread_local_accumulators.push_back(
-          TileAccumulator<RES>(left_inner_max, right_inner_max));
+          TileAccumulatorDense<RES>(left_inner_max, right_inner_max));
       thread_local_results[_iter] = ListTensor<RES>(result_dimensionality);
     }
 
@@ -636,7 +636,7 @@ template <class RES, class RIGHT>
 
         taskflow.emplace([&, i, j]() mutable {
           int my_id = executor.this_worker_id();
-          TileAccumulator<RES> &myacc =
+          TileAccumulatorDense<RES> &myacc =
               thread_local_accumulators[my_id];
           myacc.reset_accumulator(i, j);
           for (const auto &left_entry : left_tile) {
@@ -667,14 +667,11 @@ template <class RES, class RIGHT>
       thread_local_accumulators[iter].destroy();
     }
     int* res_shape = new int[result_dimensionality];
-    auto left = sample_left.remove(left_contr);
-    auto right = sample_right.remove(right_contr);
-    BoundedCoordinate res_cord = BoundedCoordinate(left, right);
+    BoundedCoordinate res_cord = BoundedCoordinate(sample_left, sample_right);
     res_cord.get_shape(res_shape);
     result_tensor.set_shape(res_shape);
     left_indexed->destroy();
     right_indexed->destroy();
-    std::cout<<"Gonna return result with "<<result_tensor.compute_nnz_count()<<" non-zeros"<<std::endl;
     return result_tensor;
   }
 
@@ -715,9 +712,9 @@ ListTensor<RES> ListTensor<LEFT>::outer_product(ListTensor<RIGHT> &other,
     uint64_t outer_index = 0;
     uint64_t inner_index = 0;
     outer_index =
-        current->get_nnz().get_cord().gather_linearize(left_batch, left_shape);
+        current->get_nnz().get_coords().gather_linearize(left_batch, left_shape);
     inner_index =
-        current->get_nnz().get_cord().gather_linearize(left_ex, left_shape);
+        current->get_nnz().get_coords().gather_linearize(left_ex, left_shape);
     auto right_iter = right_tensor.indexed_tensor.find(outer_index);
     if (right_iter != right_tensor.indexed_tensor.end()) {
       for (std::pair<uint64_t, RIGHT> &right_pair : right_iter->second) {

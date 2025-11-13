@@ -602,6 +602,10 @@ CoOrdinate(std::initializer_list<int> const &data) {
   }
   std::string to_string() const;
   void write(std::string filename) const;
+  BoundedCoordinate get_bounded(int* shape) const {
+      assert(this->coords.size() == this->max_indices.size());
+    return BoundedCoordinate((int *)coords.data(), shape, coords.size());
+  }
   BoundedCoordinate get_bounded() const {
       assert(this->coords.size() == this->max_indices.size());
     return BoundedCoordinate((int *)coords.data(), (int*)max_indices.data(), coords.size());
@@ -982,6 +986,7 @@ public:
     }
   }
   int get_dimensionality() const { return dimensionality; }
+  uint32_t get_at(int dim) const { return coords[dim]; }
   void concat(const CompactCordinate &other) {
     this->coords = (uint32_t*) realloc(this->coords, this->dimensionality + other.dimensionality);
     if(this->coords == nullptr){
