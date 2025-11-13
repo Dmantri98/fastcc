@@ -58,12 +58,12 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
   __itt_resume();
   std::chrono::high_resolution_clock::time_point t0 =
       std::chrono::high_resolution_clock::now();
-  ListTensor<double> i0 = lg0.template multiply_3d<double>(
-      lc, {}, {0}, {1, 2}, {}, {1}, {0, 2});
-  FastccTensor<double> temp_i0 = i0.to_tensor();
-  i0.destroy();
+  ListTensor<double> i0_fastcc = lg0.fastcc_multiply<double>(lc, {0}, {1}, tile_size);
+  FastccTensor<double> temp_i0 = i0_fastcc.to_tensor();
+  i0_fastcc.destroy();
   GroupedTensor<ListTensor<double>> gi0 =
       GroupedTensor<ListTensor<double>>(temp_i0, BoundedPosition({2}));
+  std::cout<<"Made grouped tensor gi0"<<std::endl;
   std::vector<uint64_t> ispace_0;
   gi0.get_keys(ispace_0);
   for (int i : ispace_0) {
@@ -89,9 +89,9 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
     }
   }
   //executor.run(taskflow).wait();
-  //for (int i = 1; i < num_workers; i++) {
-  //  thread_results[0].concatenate(thread_results[i]);
-  //}
+  for (int i = 1; i < num_workers; i++) {
+    thread_results[0].concatenate(thread_results[i]);
+  }
   thread_results[0].set_shape(outer_shape);
   __itt_pause();
   std::chrono::high_resolution_clock::time_point t1 =
@@ -228,8 +228,8 @@ int main() {
   FastccTensor<double> g1 = FastccTensor<double>("./g_i2_i1_k1.tns", false);
   g1._infer_dimensionality();
   g1._infer_shape();
-  //run_eq0_fused(g0, g1, c);
-  run_eq0_unfused(g0, g1, c);
+  run_eq0_fused(g0, g1, c);
+  //run_eq0_unfused(g0, g1, c);
 
   //FastccTensor<double> their_result = FastccTensor<double>("./I_i1_m2_k1_a1.tns", false);
   //their_result._infer_dimensionality();
