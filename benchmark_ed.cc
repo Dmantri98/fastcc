@@ -33,8 +33,10 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
                                                        BoundedPosition({0}));
   GroupedTensor<ListTensor<double>> gc0 =
       GroupedTensor<ListTensor<double>>(c, BoundedPosition({0}));
-  ListTensor<double> lg0 = ListTensor<double>(g0);
-  ListTensor<double> lc = ListTensor<double>(c);
+  TileIndexedTensor<double> tg0 =
+      TileIndexedTensor<double>(g0, CoOrdinate({0}), tile_size);
+  TileIndexedTensor<double> tc0 =
+      TileIndexedTensor<double>(c, CoOrdinate({1}), tile_size);
   std::vector<uint64_t> ispace_0_left;
   gc0.get_keys(ispace_0_left);
 
@@ -58,14 +60,28 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
   __itt_resume();
   std::chrono::high_resolution_clock::time_point t0 =
       std::chrono::high_resolution_clock::now();
-  ListTensor<double> i0_fastcc = lg0.fastcc_multiply<double>(lc, {0}, {1}, tile_size);
-  FastccTensor<double> temp_i0 = i0_fastcc.to_tensor();
-  i0_fastcc.destroy();
-  GroupedTensor<ListTensor<double>> gi0 =
-      GroupedTensor<ListTensor<double>>(temp_i0, BoundedPosition({2}));
-  std::cout<<"Made grouped tensor gi0"<<std::endl;
+  GroupedTensor<ListTensor<double>> gi0_inplace(4, BoundedPosition({2}));
+  BoundedCoordinate sample_left = g0.get_nonzeros()
+                                      .front()
+                                      .get_coords()
+                                      .remove(BoundedPosition({0}))
+                                      .get_bounded();
+  BoundedCoordinate sample_right = c.get_nonzeros()
+                                       .front()
+                                       .get_coords()
+                                       .remove(BoundedPosition({1}))
+                                       .get_bounded();
+  std::vector<int> gi0_shape;
+  std::vector<int> sample_left_shape = sample_left.get_shape();
+  std::vector<int> sample_right_shape = sample_right.get_shape();
+  gi0_shape.insert(gi0_shape.end(), sample_left_shape.begin(), sample_left_shape.end());
+  gi0_shape.insert(gi0_shape.end(), sample_right_shape.begin(),sample_right_shape.end());
+  gi0_inplace.set_shape(gi0_shape);
+  gi0_inplace.fastcc_mac(tg0, tc0, sample_left, sample_right, tile_size);
+    std::chrono::high_resolution_clock::time_point t_firstmul =
+      std::chrono::high_resolution_clock::now();
   std::vector<uint64_t> ispace_0;
-  gi0.get_keys(ispace_0);
+  gi0_inplace.get_keys(ispace_0);
   for (int i : ispace_0) {
     std::vector<uint64_t> jspace_0_left = ispace_0_left, jspace_0_right;
     GroupedTensor<ListTensor<double>> &g1_slice = gg1[i];
@@ -73,7 +89,7 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
     std::unordered_set<uint64_t> jspace_0(jspace_0_left.begin(),
                                           jspace_0_left.end());
     jspace_0.insert(jspace_0_right.begin(), jspace_0_right.end());
-    ListTensor<double> &gi0_slice = gi0[i];
+    ListTensor<double> &gi0_slice = gi0_inplace[i];
     for (int j : jspace_0) {
       //taskflow.emplace([&, i, j]() {
         //int my_id = executor.this_worker_id();

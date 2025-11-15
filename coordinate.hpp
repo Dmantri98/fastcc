@@ -150,6 +150,13 @@ public:
           some_coord[i] = this->bounds[i];
       }
   }
+  std::vector<int> get_shape(){
+      std::vector<int> shape;
+      for(int i = 0; i < dimensions; i++){
+          shape.push_back(this->bounds[i]);
+      }
+      return shape;
+  }
   // Pass in a sample cordinate with the same shape as what you expect for
   // linearized. if you change the as_bigint method, this has to change.
   BoundedCoordinate(uint64_t bigint, BoundedCoordinate const &sample_cord) {

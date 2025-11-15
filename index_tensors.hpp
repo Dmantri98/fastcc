@@ -27,6 +27,7 @@ public:
 
 template <class DT> class FastccTensor;
 template <class DT> class IndexedTensor;
+template <class InnerTensorType> class GroupedTensor;
 
 template <class DT> class NNZNode {
 private:
@@ -134,7 +135,7 @@ public:
   void set_shape(int* some_shape) {
     this->shape = some_shape;
   }
-  int* get_shape(){ // the pointer she told you not to worry about
+  int* get_shape() const{ // the pointer she told you not to worry about
       return shape;
   }
   void _infer_shape(){
@@ -202,11 +203,8 @@ public:
       }
       return current->get_nnz().get_coords();
   }
-  int get_dimensionality(){
-      if(this->dimensionality == 0){
-          this->dimensionality = this->head->get_dimensionality();
-      }
-      return dimensionality;
+  int get_dimensionality() const{
+      return this->head->get_dimensionality();
   }
   void concatenate(ListTensor& other){
       if(this->tail == nullptr){
@@ -378,7 +376,9 @@ public:
     for (int i = 0; i < bc.get_dimensionality(); i++) {
       vecords.push_back(bc.get_coordinate(i));
     }
-    coords = CoOrdinate(vecords);
+    std::vector<int> shape(bc.get_dimensionality(), 0);
+    bc.get_shape(shape.data());
+    coords = CoOrdinate(vecords, shape);
   }
   bool operator==(const NNZ &other) const {
     return data == other.data && coords == other.coords;
@@ -873,6 +873,24 @@ public:
       }
     }
   }
+  template <typename InnerTensorType>
+  void drain_into(GroupedTensor<InnerTensorType> &result_tensor,
+                  BoundedCoordinate &sample_left,
+                  BoundedCoordinate &sample_right) {
+    for (int i = 0; i < left_tile_dim; i++) {
+      for (int j = 0; j < right_tile_dim; j++) {
+        if (data_accumulator[i * right_tile_dim + j] == DT())
+          continue;
+        uint64_t left_index = this->left_tile_index * left_tile_dim + i;
+        uint64_t right_index = this->right_tile_index * right_tile_dim + j;
+        BoundedCoordinate left_bc = BoundedCoordinate(left_index, sample_left);
+        BoundedCoordinate right_bc = BoundedCoordinate(right_index, sample_right);
+        NNZ<DT> nnz(data_accumulator[i * right_tile_dim + j],BoundedCoordinate(left_bc, right_bc));
+        result_tensor.push_nnz(nnz);
+        data_accumulator[i * right_tile_dim + j] = DT();
+      }
+    }
+  }
   void destroy(){
       free(this->data_accumulator);
   }
@@ -1144,6 +1162,9 @@ public:
     void set_shape(std::vector<int>const & shape){
         this->shape = shape;
     }
+    std::vector<int>const & get_shape() const {
+        return this->shape;
+    }
     void push_nnz(NNZ<typename InnerTensorType::data_type>& nnz){
         uint64_t group_index = nnz.get_coords().gather_linearize(group_coords);
         auto modified_nnz = NNZ<typename InnerTensorType::data_type>(nnz.get_data(),
@@ -1181,8 +1202,47 @@ public:
             groups.insert({group_index, new_inner});
         }
     }
+    // This does not set the shape correctly, call set shape beforehand.
+    template<typename left, typename right> void fastcc_mac(TileIndexedTensor<left> &left_indexed, TileIndexedTensor<right> &right_indexed,
+                    BoundedCoordinate& sample_left, BoundedCoordinate &sample_right, int tile_size = 512) {
+        assert((tile_size & (tile_size - 1)) == 0); // tile size must be power of 2
+
+        uint64_t left_inner_max = left_indexed.tile_size;
+        uint64_t right_inner_max = right_indexed.tile_size;
+
+        TileAccumulatorDense<data_type> myacc = TileAccumulatorDense<data_type>(left_inner_max, right_inner_max);
+
+        for (int i = 0; i < left_indexed.num_tiles(); i++) {
+            for (int j = 0; j < right_indexed.num_tiles(); j++) {
+                auto &left_tile = left_indexed.indexed_tensor[i];
+                auto &right_tile = right_indexed.indexed_tensor[j];
+
+                myacc.reset_accumulator(i, j);
+                for (const auto &left_entry : left_tile) {
+                    auto right_entry = right_tile.find(left_entry.first);
+                    if (right_entry != right_tile.end()) {
+                        for (auto &left_ev : left_entry.second) { // loop over (e_l, nnz_l): external
+                                            // left, nnz at that external left.
+                          for (auto &right_ev : right_entry->second) {
+                            uint64_t co_ordinate = left_ev.first * right_inner_max + right_ev.first;
+                            myacc.update(co_ordinate, left_ev.second * right_ev.second);
+                          }
+                        }
+                    }
+                }
+                myacc.drain_into(*this, sample_left, sample_right);
+            }
+        }
+    }
     InnerTensorType& operator[](uint64_t index){
         return groups.at(index);
+    }
+    uint64_t compute_nnz_count(){
+        uint64_t count = 0;
+        for(auto &p : groups){
+            count += p.second.compute_nnz_count();
+        }
+        return count;
     }
     using iterator = typename group_map::const_iterator;
     using value_type = typename group_map::value_type;
