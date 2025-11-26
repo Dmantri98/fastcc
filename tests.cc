@@ -68,6 +68,21 @@ TEST_F(FastccMatrixMultiplyTest, SmallGEMM) {
     EXPECT_EQ(result.compute_nnz_count(), 4);
 }
 
+TEST_F(FastccMatrixMultiplyTest, SmallGEMM_tileindexedmult) {
+    CoOrdinate left_contr({1});
+    CoOrdinate right_contr({0});
+
+    // Call fastcc_multiply method
+    TileIndexedTensor<float> tile_left(*this->small_matrix1, left_contr, 1);
+    TileIndexedTensor<float> tile_right(*this->small_matrix2, right_contr, 1);
+    std::vector<int> result_shape = {2, 2};
+    ListTensor<float> result = tile_left.fastcc_multiply<float>(tile_right);
+
+    // Check the dimensions of the result tensor
+    EXPECT_EQ(result.get_dimensionality(), 2);
+    EXPECT_EQ(result.compute_nnz_count(), 4);
+}
+
 
 TEST_F(FastccMatrixMultiplyTest, BigandSparseGEMM){
     CoOrdinate left_contr({1});
@@ -75,6 +90,43 @@ TEST_F(FastccMatrixMultiplyTest, BigandSparseGEMM){
 
     // Call fastcc_multiply method
     ListTensor<float> res_list = this->big_matrix1->fastcc_multiply<float>(*this->big_matrix2, left_contr, right_contr);
+    FastccTensor<float> result = res_list.to_tensor();
+    result._infer_dimensionality();
+    result._infer_shape();
+    FastccTensor<float> ground_truth(100);
+    for (int i = 0; i < 100; i++) {
+        for (int k = 0; k < 100; k++) {
+          auto res_nnz = 0.0;
+          for (int j = 0; j < 200; j++) {
+            auto left = (*this->big_matrix1)[CoOrdinate({i, j})];
+            auto right = (*this->big_matrix2)[CoOrdinate({j, k})];
+            res_nnz += left * right;
+          }
+          if (res_nnz != 0) {
+            NNZ<float> nnz(res_nnz, CoOrdinate({i, k}));
+            ground_truth.get_nonzeros().push_back(nnz);
+          }
+        }
+    }
+    ground_truth._infer_dimensionality();
+    ground_truth._infer_shape();
+    ground_truth.sort_nnz();
+    result.sort_nnz();
+    EXPECT_EQ(result, ground_truth);
+
+    // Check the dimensions of the result tensor
+    EXPECT_EQ(result.get_dimensionality(), 2);
+}
+
+TEST_F(FastccMatrixMultiplyTest, BigandSparseGEMM_tileindexedmult){
+    CoOrdinate left_contr({1});
+    CoOrdinate right_contr({0});
+
+    TileIndexedTensor<float> tile_left(*this->big_matrix1, left_contr, 256);
+    TileIndexedTensor<float> tile_right(*this->big_matrix2, right_contr, 256);
+    // Call fastcc_multiply method
+    std::vector<int> result_shape = {100, 100};
+    ListTensor<float> res_list = tile_left.fastcc_multiply<float>(tile_right);
     FastccTensor<float> result = res_list.to_tensor();
     result._infer_dimensionality();
     result._infer_shape();
@@ -189,6 +241,153 @@ TEST_F(FastccTensorMultiplyTest, CEMultiply) {
     result_tensor._infer_shape();
     result_tensor.sort_nnz();
     FastccTensor<float> result_tensor_parallel = result_parallel.to_tensor();
+    result_tensor_parallel._infer_dimensionality();
+    result_tensor_parallel._infer_shape();
+    result_tensor_parallel.sort_nnz();
+    EXPECT_EQ(result_tensor, ground_truth);
+    EXPECT_EQ(result_tensor_parallel, ground_truth);
+}
+
+TEST_F(FastccTensorMultiplyTest, CETileIndexedMultiply) {
+    CoOrdinate left_contr({1});
+    CoOrdinate left_external({0, 2});
+    CoOrdinate right_contr({1});
+    CoOrdinate right_external({0, 2});
+
+    // Call fastcc_multiply method
+    ListTensor<float> result = this->left_tensor->multiply_3d<float>(
+        *this->right_tensor, CoOrdinate({}), left_contr, left_external,
+        CoOrdinate({}), right_contr, right_external);
+    GroupedTensor<ListTensor<float>> grouped_result(4, BoundedPosition({0})); 
+    TileIndexedTensor<float> tile_left(*this->left_tensor, left_contr, 8);
+    TileIndexedTensor<float> tile_right(*this->right_tensor, right_contr, 8);
+    BoundedCoordinate sample_left = this->left_tensor->get_nonzeros()
+                                          .front()
+                                          .get_coords()
+                                          .remove(left_contr)
+                                          .get_bounded();
+    BoundedCoordinate sample_right = this->right_tensor->get_nonzeros()
+                                         .front()
+                                         .get_coords()
+                                         .remove(right_contr)
+                                         .get_bounded();
+    grouped_result.fastcc_mac<float>(tile_left, tile_right, sample_left, sample_right);
+    ListTensor<float> result_flattened = ListTensor<float>(grouped_result);
+
+    // Check the dimensions of the result tensor
+    EXPECT_EQ(result.get_dimensionality(), 4);
+    EXPECT_EQ(result_flattened.get_dimensionality(), 4);
+    FastccTensor<float> ground_truth(100);
+    for (int i = 0; i < I; i++) {
+        for (int j = 0; j < J; j++) {
+          for (int q = 0; q < Q; q++) {
+            for (int r = 0; r < R; r++) {
+              auto res_nnz = 0.0;
+              for (int p = 0; p < P; p++) {
+                auto left = (*this->left_tensor)[CoOrdinate({i, p, q})];
+                auto right = (*this->right_tensor)[CoOrdinate({j, p, r})];
+                res_nnz += left * right;
+              }
+              if (res_nnz != 0) {
+                NNZ<float> nnz(res_nnz, CoOrdinate({i, q, j, r}));
+                ground_truth.get_nonzeros().push_back(nnz);
+              }
+            }
+          }
+        }
+    }
+    EXPECT_EQ(result.compute_nnz_count(), ground_truth.get_size());
+    EXPECT_EQ(result_flattened.compute_nnz_count(), ground_truth.get_size());
+
+    ground_truth._infer_dimensionality();
+    ground_truth._infer_shape();
+    ground_truth.sort_nnz();
+    FastccTensor<float> result_tensor = result.to_tensor();
+    result_tensor._infer_dimensionality();
+    result_tensor._infer_shape();
+    result_tensor.sort_nnz();
+    FastccTensor<float> result_tensor_parallel = result_flattened.to_tensor();
+    result_tensor_parallel._infer_dimensionality();
+    result_tensor_parallel._infer_shape();
+    result_tensor_parallel.sort_nnz();
+    EXPECT_EQ(result_tensor, ground_truth);
+    EXPECT_EQ(result_tensor_parallel, ground_truth);
+}
+
+TEST_F(FastccTensorMultiplyTest, TileIndexedTensorFlatten) {
+    TileIndexedTensor<float> tile_left(*this->left_tensor, {2}, 8);
+    ListTensor<float> flattened = ListTensor<float>(tile_left);
+    EXPECT_EQ(flattened.get_dimensionality(), this->left_tensor->get_dimensionality());
+    EXPECT_EQ(flattened.compute_nnz_count(), this->left_tensor->get_nonzeros().size());
+    FastccTensor<float> flattened_tensor = flattened.to_tensor();
+    flattened_tensor.sort_nnz();
+    flattened_tensor._infer_dimensionality();
+    flattened_tensor._infer_shape();
+    this->left_tensor->_infer_dimensionality();
+    this->left_tensor->_infer_shape();
+    this->left_tensor->sort_nnz();
+    EXPECT_EQ(flattened_tensor, *(this->left_tensor));
+}
+
+TEST_F(FastccTensorMultiplyTest, CETileIndexedTiledMultiply) {
+    CoOrdinate left_contr({1});
+    CoOrdinate left_external({0, 2});
+    CoOrdinate right_contr({1});
+    CoOrdinate right_external({0, 2});
+
+    // Call fastcc_multiply method
+    ListTensor<float> result = this->left_tensor->multiply_3d<float>(
+        *this->right_tensor, CoOrdinate({}), left_contr, left_external,
+        CoOrdinate({}), right_contr, right_external);
+    GroupedTensor<TileIndexedTensor<float>> grouped_result(4, BoundedPosition({0})); 
+    TileIndexedTensor<float> tile_left(*this->left_tensor, left_contr, 8);
+    TileIndexedTensor<float> tile_right(*this->right_tensor, right_contr, 8);
+    BoundedCoordinate sample_left = this->left_tensor->get_nonzeros()
+                                          .front()
+                                          .get_coords()
+                                          .remove(left_contr)
+                                          .get_bounded();
+    BoundedCoordinate sample_right = this->right_tensor->get_nonzeros()
+                                         .front()
+                                         .get_coords()
+                                         .remove(right_contr)
+                                         .get_bounded();
+    grouped_result.fastcc_mac<float>(tile_left, tile_right, sample_left, sample_right, 4, BoundedPosition({0}), BoundedPosition({1}));
+    ListTensor<float> result_flattened = ListTensor<float>(grouped_result);
+
+    // Check the dimensions of the result tensor
+    EXPECT_EQ(result.get_dimensionality(), 4);
+    EXPECT_EQ(result_flattened.get_dimensionality(), 4);
+    FastccTensor<float> ground_truth(100);
+    for (int i = 0; i < I; i++) {
+        for (int j = 0; j < J; j++) {
+          for (int q = 0; q < Q; q++) {
+            for (int r = 0; r < R; r++) {
+              auto res_nnz = 0.0;
+              for (int p = 0; p < P; p++) {
+                auto left = (*this->left_tensor)[CoOrdinate({i, p, q})];
+                auto right = (*this->right_tensor)[CoOrdinate({j, p, r})];
+                res_nnz += left * right;
+              }
+              if (res_nnz != 0) {
+                NNZ<float> nnz(res_nnz, CoOrdinate({i, q, j, r}));
+                ground_truth.get_nonzeros().push_back(nnz);
+              }
+            }
+          }
+        }
+    }
+    EXPECT_EQ(result.compute_nnz_count(), ground_truth.get_size());
+    EXPECT_EQ(result_flattened.compute_nnz_count(), ground_truth.get_size());
+
+    ground_truth._infer_dimensionality();
+    ground_truth._infer_shape();
+    ground_truth.sort_nnz();
+    FastccTensor<float> result_tensor = result.to_tensor();
+    result_tensor._infer_dimensionality();
+    result_tensor._infer_shape();
+    result_tensor.sort_nnz();
+    FastccTensor<float> result_tensor_parallel = result_flattened.to_tensor();
     result_tensor_parallel._infer_dimensionality();
     result_tensor_parallel._infer_shape();
     result_tensor_parallel.sort_nnz();
