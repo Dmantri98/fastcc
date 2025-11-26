@@ -860,6 +860,17 @@ class CompactCordinate {
   int dimensionality;
   uint32_t *coords = nullptr;
 
+private:
+  void delinearize(uint64_t bigint, uint32_t* coord_ptr, std::vector<int>& max_indices) {
+    uint64_t linearized = bigint;
+    int dimensionality = max_indices.size();
+    for (int iter = dimensionality - 1; iter >= 0; iter--) {
+      coord_ptr[iter] = linearized % (max_indices[iter] + 1);
+      linearized =
+          (linearized - coord_ptr[iter]) / (max_indices[iter] + 1);
+    }
+  }
+
 public:
   CompactCordinate(){
       dimensionality = 0;
@@ -876,6 +887,21 @@ public:
       linearized =
           (linearized - coords[iter]) / (sample_cord.get_bound(iter) + 1);
     }
+  }
+  CompactCordinate(uint64_t bigint, std::vector<int>& shape, ManagedHeap& heap){
+    int dimensionality = shape.size();
+    this->dimensionality = dimensionality;
+    coords = (uint32_t *)heap.alloc(dimensionality * sizeof(uint32_t));
+    delinearize(bigint, coords, shape);
+  }
+  CompactCordinate(uint64_t leftint, std::vector<int>& left_shape, uint64_t rightint, std::vector<int>& right_shape, ManagedHeap& heap){
+    int dimensionality =
+        left_shape.size() + right_shape.size();
+    this->dimensionality = dimensionality;
+    coords = (uint32_t *)heap.alloc(dimensionality * sizeof(uint32_t));
+    delinearize(leftint, coords, left_shape);
+    delinearize(rightint, coords + left_shape.size(), right_shape);
+
   }
   CompactCordinate(uint64_t leftint, BoundedCoordinateP2 const &left_sample,
                    uint64_t rightint, BoundedCoordinateP2 const &right_sample, ManagedHeap& heap) {
