@@ -1316,7 +1316,6 @@ public:
 
         uint64_t left_inner_max = left_indexed.tile_size;
         uint64_t right_inner_max = right_indexed.tile_size;
-        std::cout<<"Left tile size : "<<left_inner_max<<", Right tile size: "<<right_inner_max<<std::endl;
 
         TileAccumulatorDense<data_type> myacc = TileAccumulatorDense<data_type>(left_inner_max, right_inner_max);
 
