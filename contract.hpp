@@ -115,6 +115,11 @@ public:
     std::vector<int> shape_vec(shape, shape + dimensionality);
     return shape_vec;
   }
+  std::vector<int> get_shape() const{
+    std::vector<int> shape_vec(shape, shape + dimensionality);
+    return shape_vec;
+  }
+
   void _infer_shape() {
     // TODO this is a mem-leak. Add a guard before allocation
     if (nonzeros.size() > 0) {
@@ -480,7 +485,31 @@ template <class RES, class RIGHT>
     if (this->get_size() != other.get_size()) {
       return false;
     }
+    if(this->get_shape() != other.get_shape()){
+        std::cout<<"Comparing permuted shapes, left shape: ";
+        for(auto dim : this->get_shape()){
+            std::cout<<dim<<" ";
+        }
+        std::cout<<", right shape: ";
+        for(auto dim : other.get_shape()){
+            std::cout<<dim<<" ";
+        }
+        std::cout<<std::endl;
+        std::vector<int> left_coord, right_coord;
+        for(int i = 0; i < this->get_shape().size(); i++){
+            left_coord.push_back(i);
+            std::vector<int> other_shape = other.get_shape();
+            int other_index = std::find(other_shape.begin(), other_shape.end(), this->get_shape()[i]) - other_shape.begin();
+            right_coord.push_back(other_index);
+        }
+        FastccTensor<DT> left = FastccTensor<DT>(*this);
+        FastccTensor<DT> right = FastccTensor<DT>(other);
+        IndexedTensor<DT> left_indexed = IndexedTensor<DT>(left, CoOrdinate(left_coord));
+        IndexedTensor<DT> right_indexed = IndexedTensor<DT>(right, CoOrdinate(right_coord));
+        return left_indexed == right_indexed;
+    }
     for (int iter = 0; iter < this->get_size(); iter++) {
+     
       if (!(nnz_at(iter) == other.nnz_at(iter))) {
           std::cout<<"Failed equality of fastcc tenosrs at index "<<iter <<" out of "<<this->get_size()<<std::endl;
         return false;
@@ -519,6 +548,26 @@ ListTensor<LEFT>::multiply_3d(ListTensor<RIGHT> &other, BoundedPosition left_bat
     assert(right_batch.get_dimensionality() == left_batch.get_dimensionality());
   }
   if (left_contr.get_dimensionality() != 0) {
+      if(this->get_cord_at(0)
+                .get_bounded(this->get_shape())
+               .gather(left_contr)
+               .get_linear_bound() != other.get_cord_at(0)
+                                            .get_bounded(other.get_shape())
+                                            .gather(right_contr)
+                                            .get_linear_bound()){
+          std::cout<<"Contraction dimension mismatch in multiply_3d: left side has size "
+                   <<this->get_cord_at(0)
+                .get_bounded(this->get_shape())
+               .gather(left_contr)
+               .get_linear_bound()
+                   <<", right side has size "
+                   <<other.get_cord_at(0)
+                                            .get_bounded(other.get_shape())
+                                            .gather(right_contr)
+                                            .get_linear_bound()
+                   <<std::endl;
+
+      }
     assert(this->get_cord_at(0)
                 .get_bounded(this->get_shape())
                .gather(left_contr)
@@ -665,6 +714,8 @@ template <class RES, class RIGHT>
     for (int iter = 1; iter < num_workers; iter++) {
       result_tensor.concatenate(thread_local_results[iter]);
       thread_local_accumulators[iter].destroy();
+      thread_local_results[iter]->destroy();
+      free(thread_local_results[iter]);
     }
     int* res_shape = new int[result_dimensionality];
     BoundedCoordinate res_cord = BoundedCoordinate(sample_left, sample_right);
@@ -674,6 +725,50 @@ template <class RES, class RIGHT>
     right_indexed->destroy();
     return result_tensor;
   }
+
+
+template<class LEFT>
+template <class RES, class RIGHT>
+ListTensor<RES> TileIndexedTensor<LEFT>::fastcc_multiply(TileIndexedTensor<RIGHT>& other){
+        uint64_t left_inner_max = this->tile_size;
+        uint64_t right_inner_max = other.tile_size;
+
+        TileAccumulator<data_type> myacc = TileAccumulator<data_type>(left_inner_max, right_inner_max);
+        ListTensor<RES> result_tensor(this->removed_shape.size() + other.get_removed_shape().size());
+
+        for (int i = 0; i < this->num_tiles(); i++) {
+            for (int j = 0; j < other.num_tiles(); j++) {
+                auto &left_tile = this->indexed_tensor[i];
+                auto &right_tile = other.indexed_tensor[j];
+
+                myacc.reset_accumulator(i, j);
+                for (const auto &left_entry : left_tile) {
+                    auto right_entry = right_tile.find(left_entry.first);
+                    if (right_entry != right_tile.end()) {
+                        for (auto &left_ev : left_entry.second) { // loop over (e_l, nnz_l): external
+                                            // left, nnz at that external left.
+                          for (auto &right_ev : right_entry->second) {
+                            uint64_t co_ordinate = left_ev.first * right_inner_max + right_ev.first;
+                            myacc.update(co_ordinate, left_ev.second * right_ev.second);
+                          }
+                        }
+                    }
+                }
+                myacc.drain_into(result_tensor, this->get_removed_shape(), other.get_removed_shape());
+            }
+        }
+        int* result_shape = new int[result_tensor.get_dimensionality()];
+        for(int iter = 0; iter < this->removed_shape.size(); iter++){
+            result_shape[iter] = this->removed_shape[iter];
+        }
+        for(int iter = 0; iter < other.get_removed_shape().size(); iter++){
+            result_shape[iter + this->removed_shape.size()] = other.get_removed_shape()[iter];
+        }
+        result_tensor.set_shape(result_shape);
+        myacc.destroy();
+        return result_tensor;
+
+}
 
 template <class LEFT>
 template <class RES, class RIGHT>
