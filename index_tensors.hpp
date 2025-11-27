@@ -234,6 +234,12 @@ public:
                               BoundedPosition right_ex);
 
   template<class RES, class OTHER>
+  ListTensor<RES> multiply_3d_parallel(ListTensor<OTHER>& other, BoundedPosition left_batch,
+                              BoundedPosition left_contr, BoundedPosition left_ex,
+                              BoundedPosition right_batch, BoundedPosition right_contr,
+                              BoundedPosition right_ex);
+
+  template<class RES, class OTHER>
   ListTensor<RES> outer_product(ListTensor<OTHER>& other, BoundedPosition left_batch, BoundedPosition left_ex, BoundedPosition right_batch, BoundedPosition right_ex);
 
   template<class RES, class OTHER>
@@ -711,8 +717,7 @@ public:
     }
     indexed_tensor.reserve(max_indexed_shape);
     uint64_t nnz_count = 0, inserted_count = 0;
-    for(NNZNode<DT>* current = base_tensor.get_head(); current != nullptr;
-         current = current->get_next()) {
+    for(NNZNode<DT>* current = base_tensor.get_head(); current != nullptr; current = current->get_next()) {
         nnz_count++;
       BoundedCoordinate full_coordinate = current->get_nnz().get_coords().get_bounded(shape);
       //std::cout<<"Full coord: "<<full_coordinate.to_string()<<std::endl;
@@ -1356,7 +1361,7 @@ public:
             auto inner_tensor = ListTensor<data_type>(p.second);
             for(NNZNode<data_type>* current = inner_tensor.get_head(); current != nullptr; current = current->get_next()){
                 BoundedCoordinate right_coord = current->get_nnz().get_coords().get_bounded(inner_tensor.get_shape());
-                BoundedCoordinate group_coord(&group_idx, &group_dim_size, 1);
+                BoundedCoordinate group_coord = BoundedCoordinate(&group_idx, &group_dim_size, 1);
                 BoundedCoordinate full_coord = BoundedCoordinate(group_coord, right_coord);
                 result.push_nnz(current->get_nnz().get_data(), full_coord);
             }

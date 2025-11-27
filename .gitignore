@@ -1,0 +1,11 @@
+build/
+bin/
+*.o
+*.a
+*.so
+*.dylib
+.vscode/
+__pycache__/
+*.pyc
+.DS_Store
+.ipynb_checkpoints/
