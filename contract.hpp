@@ -890,6 +890,77 @@ ListTensor<RES> TileIndexedTensor<LEFT>::fastcc_multiply(TileIndexedTensor<RIGHT
 
 }
 
+template<class LEFT>
+template <class RES, class RIGHT>
+ListTensor<RES> TileIndexedTensor<LEFT>::fastcc_multiply_parallel(TileIndexedTensor<RIGHT>& other){
+    uint64_t left_inner_max = this->tile_size;
+    uint64_t right_inner_max = other.tile_size;
+    
+    int num_threads = omp_get_max_threads();
+    std::vector<TileAccumulator<data_type>> thread_accs;
+    std::vector<ListTensor<RES>> thread_results(num_threads);
+    
+    int res_dims = this->removed_shape.size() + other.get_removed_shape().size();
+    
+    for(int i=0; i<num_threads; ++i) {
+        thread_accs.emplace_back(left_inner_max, right_inner_max);
+        thread_results[i] = ListTensor<RES>(res_dims);
+    }
+    
+    // Flatten tasks
+    std::vector<std::pair<int, int>> tasks;
+    for (int i = 0; i < this->num_tiles(); i++) {
+        for (int j = 0; j < other.num_tiles(); j++) {
+            tasks.push_back({i, j});
+        }
+    }
+    
+    #pragma omp parallel for schedule(dynamic)
+    for(size_t k=0; k<tasks.size(); ++k) {
+        int tid = omp_get_thread_num();
+        int i = tasks[k].first;
+        int j = tasks[k].second;
+        
+        auto &left_tile = this->indexed_tensor[i];
+        auto &right_tile = other.indexed_tensor[j];
+        auto &myacc = thread_accs[tid];
+        
+        myacc.reset_accumulator(i, j);
+        
+        for (const auto &left_entry : left_tile) {
+            auto right_entry = right_tile.find(left_entry.first);
+            if (right_entry != right_tile.end()) {
+                for (auto &left_ev : left_entry.second) { 
+                    for (auto &right_ev : right_entry->second) {
+                        uint64_t co_ordinate = left_ev.first * right_inner_max + right_ev.first;
+                        myacc.update(co_ordinate, left_ev.second * right_ev.second);
+                    }
+                }
+            }
+        }
+        myacc.drain_into(thread_results[tid], this->get_removed_shape(), other.get_removed_shape());
+    }
+    
+    // Merge results
+    ListTensor<RES> result_tensor = std::move(thread_results[0]);
+    for (int i = 1; i < num_threads; ++i) {
+        result_tensor.concatenate(thread_results[i]);
+        thread_accs[i].destroy();
+    }
+    thread_accs[0].destroy();
+    
+    int* result_shape = new int[result_tensor.get_dimensionality()];
+    for(int iter = 0; iter < this->removed_shape.size(); iter++){
+        result_shape[iter] = this->removed_shape[iter];
+    }
+    for(int iter = 0; iter < other.get_removed_shape().size(); iter++){
+        result_shape[iter + this->removed_shape.size()] = other.get_removed_shape()[iter];
+    }
+    result_tensor.set_shape(result_shape);
+    
+    return result_tensor;
+}
+
 template <class LEFT>
 template <class RES, class RIGHT>
 ListTensor<RES> ListTensor<LEFT>::outer_product(ListTensor<RIGHT> &other,

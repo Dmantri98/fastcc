@@ -689,6 +689,9 @@ public:
 
   template<class RES, class OTHER>
   ListTensor<RES> fastcc_multiply(TileIndexedTensor<OTHER>& other);
+
+  template<class RES, class OTHER>
+  ListTensor<RES> fastcc_multiply_parallel(TileIndexedTensor<OTHER>& other);
 };
 
 template <class DT> class IndexedTensor {

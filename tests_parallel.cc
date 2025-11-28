@@ -333,6 +333,39 @@ TEST_F(ParallelMultiplyTest, OuterProduct_Parallel) {
     }
 }
 
+TEST_F(ParallelMultiplyTest, TileIndexedMultiply_Parallel) {
+    int shape[] = {100, 100};
+    FastccTensor<float>* mat1 = create_random_tensor(2, shape, 0.1);
+    FastccTensor<float>* mat2 = create_random_tensor(2, shape, 0.1);
+    
+    CoOrdinate left_contr({1});
+    CoOrdinate right_contr({0});
+    
+    TileIndexedTensor<float> tile1(*mat1, left_contr, 256);
+    TileIndexedTensor<float> tile2(*mat2, right_contr, 256);
+    
+    // Run Sequential
+    ListTensor<float> res_seq = tile1.fastcc_multiply<float>(tile2);
+    
+    // Run Parallel
+    ListTensor<float> res_par = tile1.fastcc_multiply_parallel<float>(tile2);
+    
+    FastccTensor<float> t_seq = res_seq.to_tensor();
+    t_seq._infer_dimensionality();
+    t_seq._infer_shape();
+    FastccTensor<float> t_par = res_par.to_tensor();
+    t_par._infer_dimensionality();
+    t_par._infer_shape();
+    
+    t_seq.sort_nnz();
+    t_par.sort_nnz();
+    
+    EXPECT_EQ(t_seq, t_par);
+    
+    delete mat1;
+    delete mat2;
+}
+
 int main(int argc, char **argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
