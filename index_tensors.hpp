@@ -117,7 +117,7 @@ public:
         }
         return result;
   }
-  void push_nnz(NNZ<DT> &nnz) {
+  template <typename nnz_type> void push_nnz(nnz_type &nnz) {
     this->push_nnz(nnz.get_data(), CompactCordinate(nnz.get_coords(), *this->my_own_heap));
   }
   // this is when the caller gives you integers to delinearize into a co-ordinate
@@ -605,7 +605,7 @@ public:
       }
     }
   }
-  void push_nnz(NNZ<DT> &nnz, BoundedPosition& index_coords) {
+  template <typename nnz_type> void push_nnz(nnz_type &nnz, BoundedPosition& index_coords) {
       if(this->removed_shape.size() == 0){
           this->removed_shape = nnz.get_coords().remove(index_coords).get_shape();
       }
@@ -973,7 +973,7 @@ public:
         uint64_t right_index = this->right_tile_index * right_tile_dim + j;
         BoundedCoordinate left_bc = BoundedCoordinate(left_index, sample_left);
         BoundedCoordinate right_bc = BoundedCoordinate(right_index, sample_right);
-        NNZ<DT> nnz(data_accumulator[i * right_tile_dim + j],BoundedCoordinate(left_bc, right_bc));
+        StackNNZ<DT> nnz(data_accumulator[i * right_tile_dim + j], BoundedCoordinate(left_bc, right_bc));
         result_tensor.push_nnz(nnz, inner_tensor_push_args...);
         data_accumulator[i * right_tile_dim + j] = DT();
       }
@@ -1210,7 +1210,7 @@ public:
         groups.reserve(max_rows>>2);
         for(auto &nnz : base){
             uint64_t group_index = nnz.get_coords().gather_linearize(group_coords);
-            auto modified_nnz = NNZ<typename InnerTensorType::data_type>(nnz.get_data(),
+            auto modified_nnz = StackNNZ<typename InnerTensorType::data_type>(nnz.get_data(),
                                                 nnz.get_coords().remove(group_coords));
             auto it = groups.find(group_index);
             if(it != groups.end()){
@@ -1245,7 +1245,7 @@ public:
         for (auto &nnz : base) {
             uint64_t group_index =
                 nnz.get_coords().gather_linearize(first_group_coords);
-            auto modified_nnz = NNZ<typename InnerTensorType::data_type>(nnz.get_data(),
+            auto modified_nnz = StackNNZ<typename InnerTensorType::data_type>(nnz.get_data(),
                                                 nnz.get_coords().remove(first_group_coords));
             auto it = groups.find(group_index);
             if (it != groups.end()) {
@@ -1271,10 +1271,9 @@ public:
     std::vector<int>const & get_shape() const {
         return this->shape;
     }
-    void push_nnz(NNZ<typename InnerTensorType::data_type>& nnz){
-        uint64_t group_index = nnz.get_coords().gather_linearize(group_coords);
-        auto modified_nnz = NNZ<typename InnerTensorType::data_type>(nnz.get_data(),
-                                            nnz.get_coords().remove(group_coords));
+    void push_nnz(StackNNZ<typename InnerTensorType::data_type>& nnz){
+        uint64_t group_index = nnz.gather_linearize(group_coords);
+        auto modified_nnz = nnz.remove(group_coords);
         auto it = groups.find(group_index);
         if(it != groups.end()){
             it->second.push_nnz(modified_nnz);
@@ -1286,13 +1285,11 @@ public:
             groups.insert({group_index, new_inner});
         }
     }
-    template <typename... Args> void push_nnz(NNZ<typename InnerTensorType::data_type> &nnz,
+    template <typename... Args> void push_nnz(StackNNZ<typename InnerTensorType::data_type> &nnz,
                   BoundedPosition first_group_coords,
                   Args... further_group_coords) {
-        uint64_t group_index =
-            nnz.get_coords().gather_linearize(first_group_coords);
-        auto modified_nnz = NNZ<typename InnerTensorType::data_type>(nnz.get_data(),
-                                            nnz.get_coords().remove(first_group_coords));
+        uint64_t group_index = nnz.gather_linearize(first_group_coords);
+        auto modified_nnz = nnz.remove(first_group_coords);
         auto it = groups.find(group_index);
         if (it != groups.end()) {
             it->second.push_nnz(modified_nnz, further_group_coords...);

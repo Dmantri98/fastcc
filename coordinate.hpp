@@ -150,7 +150,7 @@ public:
           some_coord[i] = this->bounds[i];
       }
   }
-  std::vector<int> get_shape(){
+  std::vector<int> get_shape() const{
       std::vector<int> shape;
       for(int i = 0; i < dimensions; i++){
           shape.push_back(this->bounds[i]);
@@ -265,6 +265,30 @@ public:
     assert(res_dimensionality <= DIMENSIONALITY);
     assert(res_dimensionality == other.get_dimensionality());
     return BoundedCoordinate(res_cords, res_bounds, other.get_dimensionality());
+  }
+  uint64_t gather_linearize(BoundedPosition &positions) const{
+    uint64_t linearlized_cord = 0;
+    for (int i = 0; i < positions.get_dimensionality(); i++) {
+      linearlized_cord += coords[positions.get_index(i)];
+      if (i != positions.get_dimensionality() - 1) {
+        linearlized_cord *= (bounds[positions.get_index(i + 1)] + 1);
+      }
+    }
+    return linearlized_cord;
+  }
+  uint64_t remove_linearize(BoundedPosition &positions, std::vector<int> const& max_indices_after_remove) const {
+    uint64_t linearlized_cord = 0;
+    int iter = 1;
+    for (int i = 0; i < this->get_dimensionality(); i++) {
+      if (std::find(positions.begin(), positions.end(), i) == positions.end()) {
+        linearlized_cord += coords[i];
+        if (iter != max_indices_after_remove.size()) {
+          linearlized_cord *= (max_indices_after_remove[iter++] + 1);
+        }
+      }
+    }
+    return linearlized_cord;
+
   }
   BoundedCoordinate remove(BoundedPosition &other) {
     int res_cords[DIMENSIONALITY];
@@ -398,167 +422,6 @@ template <> struct std::hash<OutputCoordinate> {
 };
 
 class Coordinate;
-
-//class CompactCordinate {
-//  int dimensionality;
-//  uint32_t *coords = nullptr;
-//
-//public:
-//  CompactCordinate(){
-//      dimensionality = 0;
-//      coords = nullptr;
-//  }
-//  CompactCordinate(uint64_t bigint, BoundedCoordinate const &sample_cord) {
-//    int dimensionality = sample_cord.get_dimensionality();
-//    this->dimensionality = dimensionality;
-//    coords = (uint32_t *)calloc(dimensionality, sizeof(uint32_t));
-//    uint64_t linearized = bigint;
-//    for (int iter = dimensionality - 1; iter >= 0; iter--) {
-//      // bounds[iter] = sample_cord.get_bound(iter);
-//      coords[iter] = linearized % (sample_cord.get_bound(iter) + 1);
-//      linearized =
-//          (linearized - coords[iter]) / (sample_cord.get_bound(iter) + 1);
-//    }
-//  }
-//  CompactCordinate(uint64_t leftint, BoundedCoordinateP2 const &left_sample,
-//                   uint64_t rightint, BoundedCoordinateP2 const &right_sample, int thread_id) {
-//    int dimensionality =
-//        left_sample.get_dimensionality() + right_sample.get_dimensionality();
-//    this->dimensionality = dimensionality;
-//    coords = (uint32_t *)my_calloc(dimensionality, sizeof(uint32_t), thread_id);
-//    uint64_t linearized = leftint;
-//    if (linearized > 0) {
-//      for (int iter = left_sample.get_dimensionality() - 1; iter >= 0; iter--) {
-//        // coords[iter] = linearized % (left_sample.get_bound(iter) + 1);
-//        coords[iter] = linearized & (left_sample.get_bound(iter) - 1);
-//        linearized =
-//            (linearized - coords[iter]) >> left_sample.get_log2bound(iter);
-//      }
-//    }
-//    linearized = rightint;
-//    if (linearized > 0) {
-//      for (int iter = right_sample.get_dimensionality() - 1; iter >= 0;
-//           iter--) {
-//        // coords[iter + left_sample.get_dimensionality()] =
-//        //     linearized % (right_sample.get_bound(iter) + 1);
-//        coords[iter + left_sample.get_dimensionality()] =
-//            linearized & (right_sample.get_bound(iter) - 1);
-//        // linearized =
-//        //     (linearized - coords[iter + left_sample.get_dimensionality()]) /
-//        //     (right_sample.get_bound(iter) + 1);
-//        linearized =
-//            (linearized - coords[iter + left_sample.get_dimensionality()]) >>
-//            right_sample.get_log2bound(iter);
-//      }
-//    }
-//  }
-//  CompactCordinate(uint64_t leftint, BoundedCoordinate const &left_sample,
-//                   uint64_t rightint, BoundedCoordinate const &right_sample, int thread_id) {
-//    int dimensionality =
-//        left_sample.get_dimensionality() + right_sample.get_dimensionality();
-//    this->dimensionality = dimensionality;
-//    coords = (uint32_t *)my_calloc(dimensionality, sizeof(uint32_t), thread_id);
-//    uint64_t linearized = leftint;
-//    if (linearized > 0) {
-//      for (int iter = left_sample.get_dimensionality() - 1; iter >= 0; iter--) {
-//        coords[iter] = linearized % (left_sample.get_bound(iter) + 1);
-//        linearized =
-//            (linearized - coords[iter]) / (left_sample.get_bound(iter) + 1);
-//      }
-//    }
-//    linearized = rightint;
-//    if (linearized > 0) {
-//      for (int iter = right_sample.get_dimensionality() - 1; iter >= 0;
-//           iter--) {
-//        coords[iter + left_sample.get_dimensionality()] =
-//            linearized % (right_sample.get_bound(iter) + 1);
-//        linearized =
-//            (linearized - coords[iter + left_sample.get_dimensionality()]) /
-//            (right_sample.get_bound(iter) + 1);
-//      }
-//    }
-//  }
-//  CompactCordinate(const BoundedCoordinate &cord) {
-//    int dimensionality = cord.get_dimensionality();
-//    this->dimensionality = dimensionality;
-//    coords = (uint32_t *)calloc(dimensionality, sizeof(uint32_t));
-//    for (int i = 0; i < dimensionality; i++) {
-//      coords[i] = cord.get_coordinate(i);
-//    }
-//  }
-//  CompactCordinate(const CoOrdinate &cord);
-//  CompactCordinate(uint64_t batchint, BoundedCoordinate const &batch_sample,
-//                   uint64_t leftint, BoundedCoordinate const &left_sample,
-//                   uint64_t rightint, BoundedCoordinate const &right_sample, int thread_id) {
-//    int dimensionality = batch_sample.get_dimensionality() +
-//                         left_sample.get_dimensionality() +
-//                         right_sample.get_dimensionality();
-//    this->dimensionality = dimensionality;
-//    coords = (uint32_t *)my_calloc(dimensionality, sizeof(uint32_t), thread_id);
-//    uint64_t linearized = batchint;
-//    if (linearized > 0) {
-//      for (int iter = batch_sample.get_dimensionality() - 1; iter >= 0;
-//           iter--) {
-//        coords[iter] = linearized % (batch_sample.get_bound(iter) + 1);
-//        linearized =
-//            (linearized - coords[iter]) / (batch_sample.get_bound(iter) + 1);
-//      }
-//    }
-//    linearized = leftint;
-//    if (linearized > 0) {
-//      for (int iter = left_sample.get_dimensionality() - 1; iter >= 0; iter--) {
-//        coords[iter + batch_sample.get_dimensionality()] =
-//            linearized % (left_sample.get_bound(iter) + 1);
-//        linearized =
-//            (linearized - coords[iter + batch_sample.get_dimensionality()]) /
-//            (left_sample.get_bound(iter) + 1);
-//      }
-//    }
-//    linearized = rightint;
-//    if (linearized > 0) {
-//      for (int iter = right_sample.get_dimensionality() - 1; iter >= 0;
-//           iter--) {
-//        coords[iter + batch_sample.get_dimensionality() +
-//               left_sample.get_dimensionality()] =
-//            linearized % (right_sample.get_bound(iter) + 1);
-//        linearized =
-//            (linearized - coords[iter + batch_sample.get_dimensionality() +
-//                                 left_sample.get_dimensionality()]) /
-//            (right_sample.get_bound(iter) + 1);
-//      }
-//    }
-//  }
-//  int get_dimensionality() const { return dimensionality; }
-//  void concat(const CompactCordinate &other) {
-//    this->coords = (uint32_t*) realloc(this->coords, this->dimensionality + other.dimensionality);
-//    if(this->coords == nullptr){
-//      std::cerr << "dimensionality of self " << this->dimensionality
-//                << ", other " << other.dimensionality << std::endl;
-//      std::cerr << "Realloc failed, couldn't concat coordinates!" << std::endl;
-//      exit(1);
-//    }
-//    memcpy(this->coords + this->dimensionality, other.coords,
-//           other.dimensionality);
-//  }
-//  CoOrdinate as_coordinate(int dim) const;
-//  std::string to_string() const {
-//    std::string str = "";
-//    for (int i = 0; i < dimensionality; i++) {
-//      str += std::to_string(this->coords[i]) + ",";
-//    }
-//    return str;
-//  }
-//};
-
-template <class DT> class BigintNNZ {
-  uint64_t bigint;
-  DT value;
-
-public:
-  BigintNNZ(uint64_t bigint, DT value) : bigint(bigint), value(value) {}
-  uint64_t get_bigint() const { return bigint; }
-  DT get_value() const { return value; }
-};
 
 class CoOrdinate {
 #define BITWIDTH (512)
@@ -855,6 +718,40 @@ CoOrdinate(std::initializer_list<int> const &data) {
 
   }
 };
+
+template <class DT> class StackNNZ {
+  BoundedCoordinate coordinate;
+  DT value;
+
+public:
+  StackNNZ(DT value, BoundedCoordinate coord) : coordinate(coord), value(value) {}
+  StackNNZ(DT value, CoOrdinate const &coord): coordinate(coord.get_bounded()), value(value) {}
+  uint64_t gather_linearize(BoundedPosition &positions) const {
+    uint64_t linearlized_cord = 0;
+    for (int i = 0; i < positions.get_dimensionality(); i++) {
+      linearlized_cord += coordinate.get_coordinate(positions.get_at(i));
+      if (i != positions.get_dimensionality() - 1) {
+        linearlized_cord *= (coordinate.get_bound(positions.get_at(i + 1)) + 1);
+      }
+    }
+    return linearlized_cord;
+  }
+  StackNNZ<DT> remove(BoundedPosition &positions) {
+    return StackNNZ<DT>(value, coordinate.remove(positions));
+  }
+  BoundedCoordinate& get_coords() {
+      return coordinate;
+  }
+  std::vector<int> get_shape() const {
+    return coordinate.get_shape();
+  }
+  int get_dimensionality() const {
+    return coordinate.get_dimensionality();
+  }
+  DT get_data() const { return value; }
+};
+
+
 
 class CompactCordinate {
   int dimensionality;
