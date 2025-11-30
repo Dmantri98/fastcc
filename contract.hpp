@@ -668,7 +668,7 @@ template <class RES, class RIGHT>
     uint64_t left_inner_max = left_indexed->tile_size;
     uint64_t right_inner_max = right_indexed->tile_size;
 
-    std::vector<TileAccumulatorDense<RES>> thread_local_accumulators; //TODO change to RES
+    std::vector<TileAccumulatorDense<RES>> thread_local_accumulators;
 
     ListTensor<RES>* thread_local_results = (ListTensor<RES>*) malloc(num_workers * sizeof(ListTensor<RES>));
     for (int _iter = 0; _iter < num_workers; _iter++) {
@@ -714,8 +714,7 @@ template <class RES, class RIGHT>
     for (int iter = 1; iter < num_workers; iter++) {
       result_tensor.concatenate(thread_local_results[iter]);
       thread_local_accumulators[iter].destroy();
-      thread_local_results[iter]->destroy();
-      free(thread_local_results[iter]);
+      //thread_local_results[iter].destroy();
     }
     int* res_shape = new int[result_dimensionality];
     BoundedCoordinate res_cord = BoundedCoordinate(sample_left, sample_right);
