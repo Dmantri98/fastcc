@@ -646,7 +646,7 @@ template <class RES, class RIGHT>
     BoundedCoordinate sample_left = this->get_cord_at(0).get_bounded(this->get_shape()).remove(left_contr);
     BoundedCoordinate sample_right = other.get_cord_at(0).get_bounded(other.get_shape()).remove(right_contr);
     assert((tile_size & (tile_size - 1)) == 0); // tile size must be power of 2
-    int num_workers = std::thread::hardware_concurrency() / 4;
+    int num_workers = std::thread::hardware_concurrency() / 2;
     tf::Taskflow taskflow;
     tf::Executor executor(num_workers);
 
@@ -668,12 +668,12 @@ template <class RES, class RIGHT>
     uint64_t left_inner_max = left_indexed->tile_size;
     uint64_t right_inner_max = right_indexed->tile_size;
 
-    std::vector<TileAccumulatorDense<RES>> thread_local_accumulators;
+    std::vector<TileAccumulator<RES>> thread_local_accumulators;
 
     ListTensor<RES>* thread_local_results = (ListTensor<RES>*) malloc(num_workers * sizeof(ListTensor<RES>));
     for (int _iter = 0; _iter < num_workers; _iter++) {
       thread_local_accumulators.push_back(
-          TileAccumulatorDense<RES>(left_inner_max, right_inner_max));
+          TileAccumulator<RES>(left_inner_max, right_inner_max));
       thread_local_results[_iter] = ListTensor<RES>(result_dimensionality);
     }
 
@@ -685,7 +685,7 @@ template <class RES, class RIGHT>
 
         taskflow.emplace([&, i, j]() mutable {
           int my_id = executor.this_worker_id();
-          TileAccumulatorDense<RES> &myacc =
+          TileAccumulator<RES> &myacc =
               thread_local_accumulators[my_id];
           myacc.reset_accumulator(i, j);
           for (const auto &left_entry : left_tile) {
