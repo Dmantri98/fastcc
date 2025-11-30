@@ -275,7 +275,7 @@ void run_eq0_unfused(FastccTensor<double> &g0, FastccTensor<double> &g1,
     std::chrono::high_resolution_clock::time_point t2 =
         std::chrono::high_resolution_clock::now();
     ListTensor<double> int1 =
-        int0.multiply_3d<double>(lc, {}, {0}, {1, 2, 3}, {}, {1}, {0, 2});
+        int0.fastcc_multiply<double>(lc, {0}, {1}, 2048);
     std::chrono::high_resolution_clock::time_point t3 =
         std::chrono::high_resolution_clock::now();
     time_span =
