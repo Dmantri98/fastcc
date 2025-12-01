@@ -769,6 +769,43 @@ ListTensor<RES> TileIndexedTensor<LEFT>::fastcc_multiply(TileIndexedTensor<RIGHT
 
 }
 
+template<class RES>
+template<class LEFT, class RIGHT>
+void TileIndexedTensor<RES>::fastcc_mac(TileIndexedTensor<LEFT>& left, TileIndexedTensor<RIGHT>& right, BoundedPosition result_index_coords, int result_tile_size){
+    uint64_t left_inner_max = left.tile_size;
+    uint64_t right_inner_max = right.tile_size;
+    //std::cout<<"Left tile size: "<<left_inner_max<<", right tile size: "<<right_inner_max<<std::endl;
+    std::vector<int> zeros_like = std::vector<int>(left.get_removed_shape().size(), 0);
+    BoundedCoordinate sample_left = BoundedCoordinate(zeros_like.data(), left.get_removed_shape().data(), left.get_removed_shape().size());
+    zeros_like = std::vector<int>(right.get_removed_shape().size(), 0);
+    BoundedCoordinate sample_right = BoundedCoordinate(zeros_like.data(), right.get_removed_shape().data(), right.get_removed_shape().size());
+    TileAccumulator<RES> myacc = TileAccumulator<RES>(left_inner_max, right_inner_max);
+    this->tile_size = result_tile_size;
+    //std::cout<<"Left num tiles : "<<left.num_tiles()<<", right num tiles: "<<right.num_tiles()<<std::endl;
+
+    for( int i = 0; i < left.num_tiles(); i++) {
+        for (int j = 0; j < right.num_tiles(); j++) {
+            auto &left_tile = left.indexed_tensor[i];
+            auto &right_tile = right.indexed_tensor[j];
+
+            myacc.reset_accumulator(i, j);
+            for (const auto &left_entry : left_tile) {
+                auto right_entry = right_tile.find(left_entry.first);
+                if (right_entry != right_tile.end()) {
+                    for (auto &left_ev : left_entry.second) { // loop over (e_l, nnz_l): external
+                                        // left, nnz at that external left.
+                      for (auto &right_ev : right_entry->second) {
+                        uint64_t co_ordinate = left_ev.first * right_inner_max + right_ev.first;
+                        myacc.update(co_ordinate, left_ev.second * right_ev.second);
+                      }
+                    }
+                }
+            }
+            myacc.drain_into(*this, sample_left, sample_right, result_index_coords);
+        }
+    }
+}
+
 template <class LEFT>
 template <class RES, class RIGHT>
 ListTensor<RES> ListTensor<LEFT>::outer_product(ListTensor<RIGHT> &other,

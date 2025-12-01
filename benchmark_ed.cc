@@ -1,4 +1,5 @@
 #include "contract.hpp"
+#include "taco.h"
 #include "ittnotify.h"
 #include "read.hpp"
 #include <chrono>
@@ -6,6 +7,7 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <vector>
+#include "taco_kernel.hpp"
 static float scaling_factor = 50.5;
 
 void run_eq0_fused_nonindexed(FastccTensor<double> &g0, FastccTensor<double> &g1,
@@ -120,6 +122,65 @@ void run_eq0_fused_nonindexed(FastccTensor<double> &g0, FastccTensor<double> &g1
             << " nnzs" << std::endl;
 }
 
+void run_eq0_fused_kouter(FastccTensor<double> &g0, FastccTensor<double> &g1,
+                   FastccTensor<double> &c) {
+  //  for k in g0 and g1
+  //     I0(i1, a1, u2) = c(i1, u1, a1) * g0[k1](u1, u2) --> fastcc
+  //     I1(i1, a1, i2, a2) = I0(i1, a1, u2) * c(i2, u2, a2) --> fastcc
+  //     R(i2, a1, i1, a2) += g1[k1](i2, i1) * I1(i1, a1, i2, a2) --> outer_product
+  //
+
+    int tile_size = 2048;
+    int i = g1.get_shape()[0];
+    int pno = c.get_shape()[2];
+    TileIndexedTensor<double> tc0 =
+        TileIndexedTensor<double>(c, CoOrdinate({1}), tile_size);
+    GroupedTensor<TileIndexedTensor<double>> tg0 =
+        GroupedTensor<TileIndexedTensor<double>>(g0, BoundedPosition({2}), BoundedPosition({0}));
+    GroupedTensor<ListTensor<double>> gg1 = GroupedTensor<ListTensor<double>>(g1, BoundedPosition({2}));
+    std::vector<uint64_t> kspace_left, kspace_right;
+    tg0.get_keys(kspace_left);
+    gg1.get_keys(kspace_right);
+    sort(kspace_left.begin(), kspace_left.end());
+    sort(kspace_right.begin(), kspace_right.end());
+    std::unordered_set<uint64_t> kspace;
+    std::set_intersection(kspace_left.begin(), kspace_left.end(),
+                              kspace_right.begin(), kspace_right.end(),
+                              std::inserter(kspace, kspace.begin()));
+    std::vector<int> result_shape = {i, pno, i, pno};
+    uint64_t i0_nnzs = 0, i1_nnzs = 0;
+    __itt_resume();
+    std::chrono::high_resolution_clock::time_point t0 =
+        std::chrono::high_resolution_clock::now();
+    SmallIndexedTensor<double> result = SmallIndexedTensor<double>(result_shape, BoundedPosition({0,1,2,3}));
+    for(uint64_t k : kspace){
+        TileIndexedTensor<double> &g0_slice = tg0[k];
+        TileIndexedTensor<double> i0;
+        i0.fastcc_mac(tc0, g0_slice, BoundedPosition({2}), tile_size);
+        i0_nnzs += i0.compute_nnz_count();
+        ListTensor<double> &g1_slice = gg1[k];
+        ListTensor<double> i1 = i0.template fastcc_multiply<double>(tc0);
+        i1_nnzs += i1.compute_nnz_count();
+        i1.set_shape({i, pno, i, pno});
+        ListTensor<double> outer_prod = g1_slice.template outer_product<double>(i1, {0,1}, {}, {2, 0}, {1, 3});
+        outer_prod.set_shape(result_shape);
+        result += outer_prod;
+        i1.destroy();
+        outer_prod.destroy();
+        i0.destroy();
+        // Now do outer product with g1_slice and i1 to form final result.
+    }
+    std::chrono::high_resolution_clock::time_point t1 =
+        std::chrono::high_resolution_clock::now();
+    auto time_span =
+        std::chrono::duration_cast<std::chrono::duration<double>>(t1 - t0);
+    std::cout << "Time for fused multiply with k-outer: " << time_span.count() << std::endl;
+    std::cout<<"Got final result with "<<result.get_size()<<" nnzs"<<std::endl;
+    std::cout<<"Intermediate I0 nnzs: "<<i0_nnzs<<", I1 nnzs: "<<i1_nnzs<<std::endl;
+
+
+}
+
 void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
                    FastccTensor<double> &c) {
   // g0(u1, u2, k1) * c(i1, u1, a1) = I0(u2, k1, i1, a1)
@@ -132,6 +193,8 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
   //        g0(u1, u2, k1) * c[i1](u1, a1) = I0(u2, k1, a1)
   //        I0(u2, k1, a1) * c[i2](u2, a2) = I1(k1, a1, a2)
   //        g1[i2][i1](k1) * I1(k1, a1, a2) = R[i1,i2](a1, a2)
+  //
+  
   //or 
   // g0(u1, u2, k1) * c(i1, u1, a1) = I0(u2, k1, i1, a1)
   // for i1 in i0-2
@@ -363,6 +426,23 @@ void run_test_example(FastccTensor<double> &opq) {
     resultff.write("./result_fastcc.tns");
 }
 
+void run_taco(){
+Tensor<double> g0 = read("./g_m1_m2_k1.tns", Format({Dense, Sparse, Sparse}));
+    g0.pack();
+    Tensor<double> g1 = read("./g_i2_i1_k1.tns", Format({Dense, Sparse, Sparse}));
+    g1.pack();
+    Tensor<double> c0 = read("./C_i1_m1_a1.tns", Format({Dense, Sparse, Sparse}));
+    c0.pack();
+    Tensor<double> c1 = read("./C_i1_m1_a1.tns", Format({Dense, Sparse, Sparse}));
+    c1.pack();
+    Tensor<double> result =
+        Tensor<double>({c1.getDimension(0), c0.getDimension(2),
+                        c0.getDimension(0), c1.getDimension(2)},
+                       Format({Dense, Sparse, Sparse, Sparse}));
+    unfused(g0, c0, c1, result, g1);
+
+}
+
 int main() {
 
   FastccTensor<double> g0 = FastccTensor<double>("./g_m1_m2_k1.tns", false);
@@ -374,9 +454,12 @@ int main() {
   FastccTensor<double> g1 = FastccTensor<double>("./g_i2_i1_k1.tns", false);
   g1._infer_dimensionality();
   g1._infer_shape();
-  //run_eq0_fused_nonindexed(g0, g1, c);
+  run_eq0_fused_kouter(g0, g1, c);
   //run_eq0_fused(g0, g1, c);
-  run_eq0_unfused(g0, g1, c);
+  //run_eq0_unfused(g0, g1, c);
+  
+    
+  //fused(
 
   //FastccTensor<double> their_result = FastccTensor<double>("./I_i1_m2_k1_a1.tns", false);
   //their_result._infer_dimensionality();
