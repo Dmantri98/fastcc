@@ -366,6 +366,50 @@ TEST_F(ParallelMultiplyTest, TileIndexedMultiply_Parallel) {
     delete mat2;
 }
 
+TEST_F(ParallelMultiplyTest, GroupedTensorMAC_Parallel) {
+    int shape[] = {10, 10, 10};
+    FastccTensor<float>* mat1 = create_random_tensor(3, shape, 0.1);
+    FastccTensor<float>* mat2 = create_random_tensor(3, shape, 0.1);
+    
+    CoOrdinate left_contr({1});
+    CoOrdinate right_contr({1});
+    
+    TileIndexedTensor<float> tile_left(*mat1, left_contr, 16);
+    TileIndexedTensor<float> tile_right(*mat2, right_contr, 16);
+    
+    BoundedCoordinate sample_left = mat1->get_nonzeros().front().get_coords().remove(left_contr).get_bounded();
+    BoundedCoordinate sample_right = mat2->get_nonzeros().front().get_coords().remove(right_contr).get_bounded();
+    
+    GroupedTensor<TileIndexedTensor<float>> grouped_res_seq(4, BoundedPosition({0}));
+    std::vector<int> res_shape = {10, 10, 10, 10};
+    grouped_res_seq.set_shape(res_shape);
+    
+    grouped_res_seq.fastcc_mac<float>(tile_left, tile_right, sample_left, sample_right, 16, BoundedPosition({0}), BoundedPosition({1}));
+    
+    GroupedTensor<TileIndexedTensor<float>> grouped_res_par(4, BoundedPosition({0}));
+    grouped_res_par.set_shape(res_shape);
+    
+    grouped_res_par.fastcc_mac_parallel<float>(tile_left, tile_right, sample_left, sample_right, 16, BoundedPosition({0}), BoundedPosition({1}));
+    
+    ListTensor<float> list_seq = ListTensor<float>(grouped_res_seq);
+    ListTensor<float> list_par = ListTensor<float>(grouped_res_par);
+    
+    FastccTensor<float> t_seq = list_seq.to_tensor();
+    t_seq._infer_dimensionality();
+    t_seq._infer_shape();
+    t_seq.sort_nnz();
+    
+    FastccTensor<float> t_par = list_par.to_tensor();
+    t_par._infer_dimensionality();
+    t_par._infer_shape();
+    t_par.sort_nnz();
+    
+    EXPECT_EQ(t_seq, t_par);
+    
+    delete mat1;
+    delete mat2;
+}
+
 int main(int argc, char **argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
