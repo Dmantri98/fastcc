@@ -897,6 +897,9 @@ TEST_F(DLPNOBatchMultiplyTest, ListTensorBCEMultiply){
     EXPECT_EQ(result_tensor, ground_truth);
 }
 
+
+
+
 TEST_F(DLPNOBatchMultiplyTest, BCEMultiply){
     CoOrdinate left_batch({0});
     CoOrdinate left_contr({2});
@@ -1118,6 +1121,10 @@ TEST_F(DLPNO1DMultiplyTest, EMultiply){
         *this->right_tensor, left_batch, left_contr, left_external,
         right_batch, right_contr, right_external);
     EXPECT_EQ(result.get_dimensionality(), 2);
+    ListTensor<float> result_parallel = this->left_tensor->multiply_3d_parallel<float>(
+        *this->right_tensor, left_batch, left_contr, left_external,
+        right_batch, right_contr, right_external);
+    EXPECT_EQ(result_parallel.get_dimensionality(), 2);
     FastccTensor<float> ground_truth(100);
     for (int l = 0; l < L; l++) {
         for (int r = 0; r < R; r++) {
@@ -1130,6 +1137,7 @@ TEST_F(DLPNO1DMultiplyTest, EMultiply){
         }
     }
     EXPECT_EQ(result.compute_nnz_count(), ground_truth.get_size());
+    EXPECT_EQ(result_parallel.compute_nnz_count(), ground_truth.get_size());
     ground_truth._infer_dimensionality();
     ground_truth._infer_shape();
     ground_truth.sort_nnz();
@@ -1138,6 +1146,11 @@ TEST_F(DLPNO1DMultiplyTest, EMultiply){
     result_tensor._infer_shape();
     result_tensor.sort_nnz();
     EXPECT_EQ(result_tensor, ground_truth);
+FastccTensor<float> result_tensor_parallel = result_parallel.to_tensor();
+    result_tensor_parallel._infer_dimensionality();
+    result_tensor_parallel._infer_shape();
+    result_tensor_parallel.sort_nnz();
+    EXPECT_EQ(result_tensor_parallel, ground_truth);
 
 }
 
