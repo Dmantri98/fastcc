@@ -235,6 +235,12 @@ public:
                               BoundedPosition right_ex);
 
   template<class RES, class OTHER>
+  ListTensor<RES> multiply_3d_tiled(ListTensor<OTHER>& other, BoundedPosition left_batch,
+                              BoundedPosition left_contr, BoundedPosition left_ex,
+                              BoundedPosition right_batch, BoundedPosition right_contr,
+                              BoundedPosition right_ex, int tile_size);
+
+  template<class RES, class OTHER>
   ListTensor<RES> outer_product(ListTensor<OTHER>& other, BoundedPosition left_batch, BoundedPosition left_ex, BoundedPosition right_batch, BoundedPosition right_ex);
 
   template<class RES, class OTHER>
@@ -589,12 +595,11 @@ public:
     }
     this->ntiles = (span / tile_size) + (span % tile_size != 0);
     this->indexed_tensor = new middle_map[this->ntiles];
-    int num_threads = 1;
-    //int num_threads = std::min((uint64_t)this->ntiles, (uint64_t)std::thread::hardware_concurrency()/8);
-    //if( num_threads == 0){
-    //    num_threads = 1;
-    //}
-//#pragma omp parallel num_threads(num_threads) shared(indexed_tensor)
+    int num_threads = std::min((uint64_t)this->ntiles, (uint64_t)std::thread::hardware_concurrency()/8);
+    if( num_threads == 0){
+        num_threads = 1;
+    }
+#pragma omp parallel num_threads(num_threads) shared(indexed_tensor)
     for (NNZNode<DT> *current = base_tensor.get_head(); current != nullptr;
          current = current->get_next()) {
       uint64_t remaining = current->get_nnz().get_coords().remove_linearize(index_coords, removed_shape);
@@ -1137,6 +1142,28 @@ public:
       this->bitmask[bytepos] += bitpos;
     }
     this->data_accumulator[pos] += val;
+  }
+  template <class TensorType, class BCType>
+  void drain_into(TensorType &result_tensor, uint64_t lineaized_batch, BCType& sample_batch, BCType& sample_left,
+             BCType& sample_right) {
+    for (int iter = 0; iter < pos_iter; iter++) {
+      uint64_t i = active_positions[iter] / right_tile_dim;
+      uint64_t j = active_positions[iter] % right_tile_dim;
+      uint64_t left_index = this->left_tile_index * left_tile_dim + i;
+          //left_indexed.get_linear_index(this->left_tile_index, i);
+      uint64_t right_index = this->right_tile_index * right_tile_dim + j;
+          //right_indexed.get_linear_index(this->right_tile_index, j);
+      
+      result_tensor.push_nnz(data_accumulator[active_positions[iter]],
+                             lineaized_batch, sample_batch,
+                             left_index, sample_left, right_index, sample_right);
+      data_accumulator[active_positions[iter]] = DT();
+      bitmask[active_positions[iter]/8] = 0;
+      active_positions[iter] = 0;
+    }
+    this->global_count += pos_iter;
+    this->pos_iter = 0;
+    this->num_tiles++;
   }
   template <class TensorType, class BCType>
   void drain_into(TensorType &result_tensor, BCType& sample_left,
