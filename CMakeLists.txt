@@ -43,8 +43,6 @@ add_executable(benchmark_ed
     benchmark_ed.cc  # Your main test file that includes the tests
 )
 
-
-
 # Link GoogleTest libraries to the test executable
 target_link_libraries(tests
     gtest
@@ -55,8 +53,6 @@ target_link_libraries(benchmark
     pthread unordered_dense::unordered_dense)
 target_link_libraries(benchmark_ed
     pthread unordered_dense::unordered_dense ${ITTNOTIFY_LIB_DIR}/libittnotify.a)
-
-
 
 # Add a test for CTest (to run with `ctest` or `make test`)
 add_test(NAME TensorContractionTests COMMAND tests)

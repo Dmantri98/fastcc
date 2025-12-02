@@ -176,7 +176,7 @@ template <class RES, class RIGHT>
             left_indexed = new TileIndexedTensor<DT>(*this, left_contr, tile_size);
         }
         else{
-            right_indexed = new TileIndexedTensor<DT>(other, right_contr, tile_size); //TODO change to RIGHT
+            right_indexed = new TileIndexedTensor<DT>(other, right_contr, tile_size); //TODO same as above
         }
 
     }
@@ -632,126 +632,6 @@ ListTensor<LEFT>::multiply_3d(ListTensor<RIGHT> &other, BoundedPosition left_bat
 
 template <class LEFT>
 template <class RES, class RIGHT>
-ListTensor<RES>
-ListTensor<LEFT>::multiply_3d_parallel(ListTensor<RIGHT> &other, BoundedPosition left_batch,
-                              BoundedPosition left_contr, BoundedPosition left_ex,
-                              BoundedPosition right_batch, BoundedPosition right_contr,
-                              BoundedPosition right_ex) {
-  // Parallel implementation using OpenMP
-  BoundedCoordinate this_sample_cord = this->get_cord_at(0).get_bounded(this->get_shape());
-  BoundedCoordinate other_sample_cord = other.get_cord_at(0).get_bounded(other.get_shape());
-  BoundedCoordinate sample_batch = this_sample_cord.gather(left_batch);
-  BoundedCoordinate sample_rightex = other_sample_cord.gather(right_ex);
-  BoundedCoordinate sample_leftex = this_sample_cord.gather(left_ex);
-  uint64_t batch_max = sample_batch.get_linear_bound();
-
-  if (batch_max == 1) {
-    assert(left_batch.get_dimensionality() == 0);
-    assert(right_batch.get_dimensionality() == 0);
-  } else {
-    assert(left_batch.get_dimensionality() > 0);
-    assert(right_batch.get_dimensionality() == left_batch.get_dimensionality());
-  }
-
-  if (left_contr.get_dimensionality() != 0) {
-      if(this->get_cord_at(0).get_bounded(this->get_shape()).gather(left_contr).get_linear_bound() != 
-         other.get_cord_at(0).get_bounded(other.get_shape()).gather(right_contr).get_linear_bound()){
-          std::cout<<"Contraction dimension mismatch in multiply_3d_parallel"<<std::endl;
-      }
-    assert(this->get_cord_at(0).get_bounded(this->get_shape()).gather(left_contr).get_linear_bound() == 
-           other.get_cord_at(0).get_bounded(other.get_shape()).gather(right_contr).get_linear_bound());
-  } else if(left_batch.get_dimensionality() > 0) {
-    assert(right_contr.get_dimensionality() == 0);
-    // Fallback to sequential outer_product for now or implement parallel version if needed
-    return this->outer_product<RES>(other, left_batch, left_ex, right_batch, right_ex);
-  }
-
-  InputTensorMap3D<LEFT> left_indexed =
-      InputTensorMap3D<LEFT>(*this, left_batch, left_ex, left_contr, batch_max);
-  InputTensorMap3D<RIGHT> right_indexed = InputTensorMap3D<RIGHT>(
-      other, right_batch, right_contr, right_ex, batch_max);
-
-  // Flatten tasks: (batch_index, iterator_to_left_row)
-  using LeftIterator = typename InputTensorMap3D<LEFT>::middle_type::iterator;
-  struct Task {
-      uint64_t batch_idx;
-      LeftIterator left_it;
-  };
-  std::vector<Task> tasks;
-  // Reserve some memory to avoid frequent reallocations, heuristic guess
-  tasks.reserve(batch_max * 100); 
-
-  for (uint64_t batch_iter = 0; batch_iter < batch_max; batch_iter++) {
-      for (auto it = left_indexed.indexed_tensor[batch_iter].begin(); 
-           it != left_indexed.indexed_tensor[batch_iter].end(); ++it) {
-          tasks.push_back({batch_iter, it});
-      }
-  }
-
-  int num_threads = omp_get_max_threads();
-  std::vector<ListTensor<RES>> thread_results(num_threads);
-  // Initialize thread results with correct dimensionality
-  int res_dims = sample_batch.get_dimensionality() +
-                 sample_leftex.get_dimensionality() +
-                 sample_rightex.get_dimensionality();
-  for(int i=0; i<num_threads; ++i) {
-      thread_results[i] = ListTensor<RES>(res_dims);
-  }
-
-  #pragma omp parallel
-  {
-      int tid = omp_get_thread_num();
-      RES *workspace = (RES *)calloc(sample_rightex.get_linear_bound(), sizeof(RES));
-      
-      #pragma omp for schedule(dynamic)
-      for (size_t i = 0; i < tasks.size(); ++i) {
-          uint64_t batch_iter = tasks[i].batch_idx;
-          auto& left_slice_l = *(tasks[i].left_it); // pair<key, value>
-
-          // left_slice_l.second is vector<pair<uint64_t, DT>> (contraction_idx, value)
-          for (auto &left_slice_c : left_slice_l.second) {
-              auto right_iter_r = right_indexed.indexed_tensor[batch_iter].find(left_slice_c.first);
-              if (right_iter_r == right_indexed.indexed_tensor[batch_iter].end()) {
-                  continue;
-              }
-              for (auto &right_nnz : right_iter_r->second) {
-                  auto ws_index = right_nnz.first == uint64_t(-1) ? 0 : right_nnz.first;
-                  workspace[ws_index] += left_slice_c.second * right_nnz.second;
-              }
-          }
-
-          // Delinearize and push to thread-local result
-          for (uint64_t ws_iter = 0; ws_iter < sample_rightex.get_linear_bound(); ws_iter++) {
-              if (workspace[ws_iter] != RES()) {
-                  thread_results[tid].push_nnz(workspace[ws_iter], batch_iter, sample_batch, 
-                                               left_slice_l.first, sample_leftex, 
-                                               ws_iter, sample_rightex);
-              }
-          }
-          // Reset workspace
-          memset(workspace, 0, sample_rightex.get_linear_bound() * sizeof(RES));
-      }
-      free(workspace);
-  }
-
-  // Merge results
-  ListTensor<RES> result_tensor = std::move(thread_results[0]);
-  for (int i = 1; i < num_threads; ++i) {
-      result_tensor.concatenate(thread_results[i]);
-  }
-
-  left_indexed.destroy();
-  right_indexed.destroy();
-
-  int* res_shape = new int[result_tensor.get_dimensionality()];
-  BoundedCoordinate res_coord = BoundedCoordinate(sample_batch, sample_leftex, sample_rightex);
-  res_coord.get_shape(res_shape);
-  result_tensor.set_shape(res_shape);
-  return result_tensor;
-}
-
-template <class LEFT>
-template <class RES, class RIGHT>
   ListTensor<RES>
   ListTensor<LEFT>::fastcc_multiply(ListTensor<RIGHT> &other, BoundedPosition left_contr,
                                  BoundedPosition right_contr, int tile_size) {
@@ -895,54 +775,51 @@ ListTensor<RES> TileIndexedTensor<LEFT>::fastcc_multiply_parallel(TileIndexedTen
     uint64_t left_inner_max = this->tile_size;
     uint64_t right_inner_max = other.tile_size;
     
-    int num_threads = omp_get_max_threads();
+    int num_workers = std::thread::hardware_concurrency();
+    tf::Taskflow taskflow;
+    tf::Executor executor(num_workers);
+
     std::vector<TileAccumulator<data_type>> thread_accs;
-    std::vector<ListTensor<RES>> thread_results(num_threads);
+    std::vector<ListTensor<RES>> thread_results(num_workers);
     
     int res_dims = this->removed_shape.size() + other.get_removed_shape().size();
     
-    for(int i=0; i<num_threads; ++i) {
+    for(int i=0; i<num_workers; ++i) {
         thread_accs.emplace_back(left_inner_max, right_inner_max);
         thread_results[i] = ListTensor<RES>(res_dims);
     }
     
-    // Flatten tasks
-    std::vector<std::pair<int, int>> tasks;
     for (int i = 0; i < this->num_tiles(); i++) {
         for (int j = 0; j < other.num_tiles(); j++) {
-            tasks.push_back({i, j});
+            taskflow.emplace([&, i, j]() mutable {
+                int tid = executor.this_worker_id();
+                auto &left_tile = this->indexed_tensor[i];
+                auto &right_tile = other.indexed_tensor[j];
+                auto &myacc = thread_accs[tid];
+                
+                myacc.reset_accumulator(i, j);
+                
+                for (const auto &left_entry : left_tile) {
+                    auto right_entry = right_tile.find(left_entry.first);
+                    if (right_entry != right_tile.end()) {
+                        for (auto &left_ev : left_entry.second) { 
+                            for (auto &right_ev : right_entry->second) {
+                                uint64_t co_ordinate = left_ev.first * right_inner_max + right_ev.first;
+                                myacc.update(co_ordinate, left_ev.second * right_ev.second);
+                            }
+                        }
+                    }
+                }
+                myacc.drain_into(thread_results[tid], this->get_removed_shape(), other.get_removed_shape());
+            });
         }
     }
     
-    #pragma omp parallel for schedule(dynamic)
-    for(size_t k=0; k<tasks.size(); ++k) {
-        int tid = omp_get_thread_num();
-        int i = tasks[k].first;
-        int j = tasks[k].second;
-        
-        auto &left_tile = this->indexed_tensor[i];
-        auto &right_tile = other.indexed_tensor[j];
-        auto &myacc = thread_accs[tid];
-        
-        myacc.reset_accumulator(i, j);
-        
-        for (const auto &left_entry : left_tile) {
-            auto right_entry = right_tile.find(left_entry.first);
-            if (right_entry != right_tile.end()) {
-                for (auto &left_ev : left_entry.second) { 
-                    for (auto &right_ev : right_entry->second) {
-                        uint64_t co_ordinate = left_ev.first * right_inner_max + right_ev.first;
-                        myacc.update(co_ordinate, left_ev.second * right_ev.second);
-                    }
-                }
-            }
-        }
-        myacc.drain_into(thread_results[tid], this->get_removed_shape(), other.get_removed_shape());
-    }
+    executor.run(taskflow).wait();
     
     // Merge results
     ListTensor<RES> result_tensor = std::move(thread_results[0]);
-    for (int i = 1; i < num_threads; ++i) {
+    for (int i = 1; i < num_workers; ++i) {
         result_tensor.concatenate(thread_results[i]);
         thread_accs[i].destroy();
     }

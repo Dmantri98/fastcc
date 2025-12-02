@@ -1,5 +1,6 @@
 #include "unordered_dense/include/ankerl/unordered_dense.h"
 #include "coordinate.hpp"
+#include "taskflow/taskflow/taskflow.hpp"
 #include "timer.hpp"
 #include <omp.h>
 #include <forward_list>
@@ -229,12 +230,6 @@ public:
   }
   template<class RES, class OTHER>
   ListTensor<RES> multiply_3d(ListTensor<OTHER>& other, BoundedPosition left_batch,
-                              BoundedPosition left_contr, BoundedPosition left_ex,
-                              BoundedPosition right_batch, BoundedPosition right_contr,
-                              BoundedPosition right_ex);
-
-  template<class RES, class OTHER>
-  ListTensor<RES> multiply_3d_parallel(ListTensor<OTHER>& other, BoundedPosition left_batch,
                               BoundedPosition left_contr, BoundedPosition left_ex,
                               BoundedPosition right_batch, BoundedPosition right_contr,
                               BoundedPosition right_ex);
@@ -794,7 +789,8 @@ public:
     }
     indexed_tensor.reserve(max_indexed_shape);
     uint64_t nnz_count = 0, inserted_count = 0;
-    for(NNZNode<DT>* current = base_tensor.get_head(); current != nullptr; current = current->get_next()) {
+    for(NNZNode<DT>* current = base_tensor.get_head(); current != nullptr;
+         current = current->get_next()) {
         nnz_count++;
       BoundedCoordinate full_coordinate = current->get_nnz().get_coords().get_bounded(shape);
       //std::cout<<"Full coord: "<<full_coordinate.to_string()<<std::endl;
@@ -1458,7 +1454,6 @@ public:
                 //The parameter pack in the end is simply forwarded to the push_nnz method of *this* grouped tensor.
             }
         }
-        myacc.destroy();
     }
 
     template<typename left, typename right, typename... Args> void fastcc_mac_parallel(TileIndexedTensor<left> &left_indexed,
@@ -1469,57 +1464,52 @@ public:
         uint64_t left_inner_max = left_indexed.tile_size;
         uint64_t right_inner_max = right_indexed.tile_size;
 
-        int num_threads = omp_get_max_threads();
+        int num_workers = std::thread::hardware_concurrency();
+        tf::Taskflow taskflow;
+        tf::Executor executor(num_workers);
+
         std::vector<GroupedTensor<InnerTensorType>> thread_tensors;
         std::vector<TileAccumulatorDense<data_type>> thread_accs;
         
-        for(int i=0; i<num_threads; ++i) {
+        for(int i=0; i<num_workers; ++i) {
             thread_tensors.emplace_back(this->shape.size(), this->group_coords);
             thread_tensors.back().set_shape(this->shape);
             thread_accs.emplace_back(left_inner_max, right_inner_max);
         }
 
-        // Flatten tasks
-        std::vector<std::pair<int, int>> tasks;
         for (int i = 0; i < left_indexed.num_tiles(); i++) {
             for (int j = 0; j < right_indexed.num_tiles(); j++) {
-                tasks.push_back({i, j});
-            }
-        }
-
-        #pragma omp parallel for schedule(dynamic)
-        for(size_t k=0; k<tasks.size(); ++k) {
-            int tid = omp_get_thread_num();
-            int i = tasks[k].first;
-            int j = tasks[k].second;
-            
-            auto &left_tile = left_indexed.indexed_tensor[i];
-            auto &right_tile = right_indexed.indexed_tensor[j];
-            auto &myacc = thread_accs[tid];
-            auto &my_tensor = thread_tensors[tid];
-            
-            myacc.reset_accumulator(i, j);
-            
-            for (const auto &left_entry : left_tile) {
-                auto right_entry = right_tile.find(left_entry.first);
-                if (right_entry != right_tile.end()) {
-                    for (auto &left_ev : left_entry.second) { 
-                        for (auto &right_ev : right_entry->second) {
-                            uint64_t co_ordinate = left_ev.first * right_inner_max + right_ev.first;
-                            myacc.update(co_ordinate, left_ev.second * right_ev.second);
+                taskflow.emplace([&, i, j]() mutable {
+                    int tid = executor.this_worker_id();
+                    auto &left_tile = left_indexed.indexed_tensor[i];
+                    auto &right_tile = right_indexed.indexed_tensor[j];
+                    auto &myacc = thread_accs[tid];
+                    auto &my_tensor = thread_tensors[tid];
+                    
+                    myacc.reset_accumulator(i, j);
+                    
+                    for (const auto &left_entry : left_tile) {
+                        auto right_entry = right_tile.find(left_entry.first);
+                        if (right_entry != right_tile.end()) {
+                            for (auto &left_ev : left_entry.second) { 
+                                for (auto &right_ev : right_entry->second) {
+                                    uint64_t co_ordinate = left_ev.first * right_inner_max + right_ev.first;
+                                    myacc.update(co_ordinate, left_ev.second * right_ev.second);
+                                }
+                            }
                         }
                     }
-                }
+                    myacc.drain_into(my_tensor, sample_left, sample_right, all_index_args...);
+                });
             }
-            myacc.drain_into(my_tensor, sample_left, sample_right, all_index_args...);
         }
 
+        executor.run(taskflow).wait();
+
         // Merge results
-        for(int i=0; i<num_threads; ++i) {
+        for(int i=0; i<num_workers; ++i) {
             this->concatenate(thread_tensors[i]);
             thread_accs[i].destroy();
-            // thread_tensors[i] is destroyed when vector goes out of scope, 
-            // but we cleared its groups in concatenate so it's fine.
         }
     }
     InnerTensorType& operator[](uint64_t index){
@@ -1536,7 +1526,7 @@ public:
             auto inner_tensor = ListTensor<data_type>(p.second);
             for(NNZNode<data_type>* current = inner_tensor.get_head(); current != nullptr; current = current->get_next()){
                 BoundedCoordinate right_coord = current->get_nnz().get_coords().get_bounded(inner_tensor.get_shape());
-                BoundedCoordinate group_coord = BoundedCoordinate(&group_idx, &group_dim_size, 1);
+                BoundedCoordinate group_coord(&group_idx, &group_dim_size, 1);
                 BoundedCoordinate full_coord = BoundedCoordinate(group_coord, right_coord);
                 result.push_nnz(current->get_nnz().get_data(), full_coord);
             }
