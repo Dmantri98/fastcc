@@ -1,5 +1,6 @@
 #include "unordered_dense/include/ankerl/unordered_dense.h"
 #include "coordinate.hpp"
+#include "taskflow/taskflow/taskflow.hpp"
 #include "timer.hpp"
 #include <omp.h>
 #include <forward_list>
@@ -736,8 +737,27 @@ public:
       return result;
   }
 
+  void concatenate(TileIndexedTensor<DT> &other) {
+      for (uint64_t i = 0; i < this->ntiles; i++) {
+          middle_map &my_map = this->indexed_tensor[i];
+          middle_map &other_map = other.indexed_tensor[i];
+          for (auto &pair : other_map) {
+              auto it = my_map.find(pair.first);
+              if (it != my_map.end()) {
+                  // merge vectors
+                  it->second.insert(it->second.end(), pair.second.begin(), pair.second.end());
+              } else {
+                  my_map.insert(pair);
+              }
+          }
+      }
+  }
+
   template<class RES, class OTHER>
   ListTensor<RES> fastcc_multiply(TileIndexedTensor<OTHER>& other);
+
+  template<class RES, class OTHER>
+  ListTensor<RES> fastcc_multiply_parallel(TileIndexedTensor<OTHER>& other);
 
   template<class LEFT, class RIGHT>
   void fastcc_mac(TileIndexedTensor<LEFT>& left, TileIndexedTensor<RIGHT>& right, BoundedPosition result_index_coords, int result_tile_size);
@@ -1387,6 +1407,19 @@ public:
             groups.insert({group_index, new_inner});
         }
     }
+    void concatenate(GroupedTensor<InnerTensorType> &other) {
+        for (auto &pair : other.groups) {
+            auto it = this->groups.find(pair.first);
+            if (it != this->groups.end()) {
+                it->second.concatenate(pair.second);
+            } else {
+                this->groups.insert(pair);
+            }
+        }
+
+        other.groups.clear();
+    }
+
     // This kernel does not set the shape for the result type, need to call set_shape beforehand.
     // The variadic args should include the group coords for the top-level (this) grouped tensor, and then for each inner level in-order.
     template<typename left, typename right, typename... Args> void fastcc_mac(TileIndexedTensor<left> &left_indexed,
@@ -1420,6 +1453,63 @@ public:
                 myacc.drain_into(*this, sample_left, sample_right, all_index_args...);
                 //The parameter pack in the end is simply forwarded to the push_nnz method of *this* grouped tensor.
             }
+        }
+    }
+
+    template<typename left, typename right, typename... Args> void fastcc_mac_parallel(TileIndexedTensor<left> &left_indexed,
+            TileIndexedTensor<right> &right_indexed, BoundedCoordinate& sample_left, BoundedCoordinate &sample_right,
+            int tile_size = 512, Args... all_index_args) {
+        assert((tile_size & (tile_size - 1)) == 0);
+
+        uint64_t left_inner_max = left_indexed.tile_size;
+        uint64_t right_inner_max = right_indexed.tile_size;
+
+        int num_workers = std::thread::hardware_concurrency();
+        tf::Taskflow taskflow;
+        tf::Executor executor(num_workers);
+
+        std::vector<GroupedTensor<InnerTensorType>> thread_tensors;
+        std::vector<TileAccumulatorDense<data_type>> thread_accs;
+        
+        for(int i=0; i<num_workers; ++i) {
+            thread_tensors.emplace_back(this->shape.size(), this->group_coords);
+            thread_tensors.back().set_shape(this->shape);
+            thread_accs.emplace_back(left_inner_max, right_inner_max);
+        }
+
+        for (int i = 0; i < left_indexed.num_tiles(); i++) {
+            for (int j = 0; j < right_indexed.num_tiles(); j++) {
+                taskflow.emplace([&, i, j]() mutable {
+                    int tid = executor.this_worker_id();
+                    auto &left_tile = left_indexed.indexed_tensor[i];
+                    auto &right_tile = right_indexed.indexed_tensor[j];
+                    auto &myacc = thread_accs[tid];
+                    auto &my_tensor = thread_tensors[tid];
+                    
+                    myacc.reset_accumulator(i, j);
+                    
+                    for (const auto &left_entry : left_tile) {
+                        auto right_entry = right_tile.find(left_entry.first);
+                        if (right_entry != right_tile.end()) {
+                            for (auto &left_ev : left_entry.second) { 
+                                for (auto &right_ev : right_entry->second) {
+                                    uint64_t co_ordinate = left_ev.first * right_inner_max + right_ev.first;
+                                    myacc.update(co_ordinate, left_ev.second * right_ev.second);
+                                }
+                            }
+                        }
+                    }
+                    myacc.drain_into(my_tensor, sample_left, sample_right, all_index_args...);
+                });
+            }
+        }
+
+        executor.run(taskflow).wait();
+
+        // Merge results
+        for(int i=0; i<num_workers; ++i) {
+            this->concatenate(thread_tensors[i]);
+            thread_accs[i].destroy();
         }
     }
     InnerTensorType& operator[](uint64_t index){
