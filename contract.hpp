@@ -766,7 +766,7 @@ template <class RES, class RIGHT>
     BoundedCoordinate sample_left = this->get_cord_at(0).get_bounded(this->get_shape()).remove(left_contr);
     BoundedCoordinate sample_right = other.get_cord_at(0).get_bounded(other.get_shape()).remove(right_contr);
     assert((tile_size & (tile_size - 1)) == 0); // tile size must be power of 2
-    int num_workers = std::thread::hardware_concurrency() / 4;
+    int num_workers = std::thread::hardware_concurrency() / 2;
     tf::Taskflow taskflow;
     tf::Executor executor(num_workers);
 
@@ -788,12 +788,12 @@ template <class RES, class RIGHT>
     uint64_t left_inner_max = left_indexed->tile_size;
     uint64_t right_inner_max = right_indexed->tile_size;
 
-    std::vector<TileAccumulatorDense<RES>> thread_local_accumulators; //TODO change to RES
+    std::vector<TileAccumulator<RES>> thread_local_accumulators;
 
     ListTensor<RES>* thread_local_results = (ListTensor<RES>*) malloc(num_workers * sizeof(ListTensor<RES>));
     for (int _iter = 0; _iter < num_workers; _iter++) {
       thread_local_accumulators.push_back(
-          TileAccumulatorDense<RES>(left_inner_max, right_inner_max));
+          TileAccumulator<RES>(left_inner_max, right_inner_max));
       thread_local_results[_iter] = ListTensor<RES>(result_dimensionality);
     }
 
@@ -805,7 +805,7 @@ template <class RES, class RIGHT>
 
         taskflow.emplace([&, i, j]() mutable {
           int my_id = executor.this_worker_id();
-          TileAccumulatorDense<RES> &myacc =
+          TileAccumulator<RES> &myacc =
               thread_local_accumulators[my_id];
           myacc.reset_accumulator(i, j);
           for (const auto &left_entry : left_tile) {
@@ -834,8 +834,7 @@ template <class RES, class RIGHT>
     for (int iter = 1; iter < num_workers; iter++) {
       result_tensor.concatenate(thread_local_results[iter]);
       thread_local_accumulators[iter].destroy();
-      thread_local_results[iter]->destroy();
-      free(thread_local_results[iter]);
+      //thread_local_results[iter].destroy();
     }
     int* res_shape = new int[result_dimensionality];
     BoundedCoordinate res_cord = BoundedCoordinate(sample_left, sample_right);
@@ -959,6 +958,43 @@ ListTensor<RES> TileIndexedTensor<LEFT>::fastcc_multiply_parallel(TileIndexedTen
     result_tensor.set_shape(result_shape);
     
     return result_tensor;
+}
+
+template<class RES>
+template<class LEFT, class RIGHT>
+void TileIndexedTensor<RES>::fastcc_mac(TileIndexedTensor<LEFT>& left, TileIndexedTensor<RIGHT>& right, BoundedPosition result_index_coords, int result_tile_size){
+    uint64_t left_inner_max = left.tile_size;
+    uint64_t right_inner_max = right.tile_size;
+    //std::cout<<"Left tile size: "<<left_inner_max<<", right tile size: "<<right_inner_max<<std::endl;
+    std::vector<int> zeros_like = std::vector<int>(left.get_removed_shape().size(), 0);
+    BoundedCoordinate sample_left = BoundedCoordinate(zeros_like.data(), left.get_removed_shape().data(), left.get_removed_shape().size());
+    zeros_like = std::vector<int>(right.get_removed_shape().size(), 0);
+    BoundedCoordinate sample_right = BoundedCoordinate(zeros_like.data(), right.get_removed_shape().data(), right.get_removed_shape().size());
+    TileAccumulator<RES> myacc = TileAccumulator<RES>(left_inner_max, right_inner_max);
+    this->tile_size = result_tile_size;
+    //std::cout<<"Left num tiles : "<<left.num_tiles()<<", right num tiles: "<<right.num_tiles()<<std::endl;
+
+    for( int i = 0; i < left.num_tiles(); i++) {
+        for (int j = 0; j < right.num_tiles(); j++) {
+            auto &left_tile = left.indexed_tensor[i];
+            auto &right_tile = right.indexed_tensor[j];
+
+            myacc.reset_accumulator(i, j);
+            for (const auto &left_entry : left_tile) {
+                auto right_entry = right_tile.find(left_entry.first);
+                if (right_entry != right_tile.end()) {
+                    for (auto &left_ev : left_entry.second) { // loop over (e_l, nnz_l): external
+                                        // left, nnz at that external left.
+                      for (auto &right_ev : right_entry->second) {
+                        uint64_t co_ordinate = left_ev.first * right_inner_max + right_ev.first;
+                        myacc.update(co_ordinate, left_ev.second * right_ev.second);
+                      }
+                    }
+                }
+            }
+            myacc.drain_into(*this, sample_left, sample_right, result_index_coords);
+        }
+    }
 }
 
 template <class LEFT>
