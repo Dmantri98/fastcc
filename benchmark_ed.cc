@@ -35,9 +35,9 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
   int tile_size = 512;
   int df = g0.get_shape()[2];
   int pno = c.get_shape()[2];
-  GroupedTensor<GroupedTensor<ListTensor<double>>> gg1 =
-      GroupedTensor<GroupedTensor<ListTensor<double>>>(g1, BoundedPosition({1}),
-                                                       BoundedPosition({0}));
+  GroupedTensor<GroupedTensor<TileIndexedTensor<double>>> gg1 =
+      GroupedTensor<GroupedTensor<TileIndexedTensor<double>>>(g1, BoundedPosition({1}),
+                                                       BoundedPosition({0}), BoundedPosition({0}));
   GroupedTensor<TileIndexedTensor<double>> gc0 =
       GroupedTensor<TileIndexedTensor<double>>(c, BoundedPosition({0}), BoundedPosition({0}));
   std::cout<<"formed gc0 with "<<gc0.compute_nnz_count()<<" nnzs"<<std::endl;
@@ -100,7 +100,7 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
   __itt_resume();
   for (int i : ispace_0) {
     std::vector<uint64_t> jspace_0_left = ispace_0_left, jspace_0_right;
-    GroupedTensor<ListTensor<double>> &g1_slice = gg1[i];
+    GroupedTensor<TileIndexedTensor<double>> &g1_slice = gg1[i];
     g1_slice.get_keys(jspace_0_right);
     std::sort(jspace_0_right.begin(), jspace_0_right.end());
     std::sort(jspace_0_left.begin(), jspace_0_left.end());
@@ -112,15 +112,11 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
     for (int j : jspace_0){
       taskflow.emplace([&, i, j]() {
         int my_id = executor.this_worker_id();
-        ListTensor<double> i1 = gi0_slice.template fastcc_multiply<double>(
-            gc0[j]); // 21% of the time in total.
-        //i1.set_shape(i1_shape.data());
-        ListTensor<double> &g11 = g1_slice[j];
-        auto r_ij =
-            g11.template multiply_3d<double>(i1, {}, {0}, {}, {}, {0}, {1, 2});
+        TileIndexedTensor<double> i1;
+        i1.fastcc_mac(gi0_slice, gc0[j], BoundedPosition({0}), 1024);
+        ListTensor<double> r_ij = g1_slice[j].fastcc_multiply<double>(i1);
         i1.destroy();
         thread_results[my_id].push_nnz(r_ij, i, i_sample, j, j_sample);
-        //thread_results[0].push_nnz(r_ij, i, i_sample, j, j_sample);
       });
     }
   }
@@ -272,42 +268,44 @@ Tensor<double> g0 = read("./g_m1_m2_k1.tns", Format({Dense, Sparse, Sparse}));
     unfused(g0, c0, c1, result, g1);
 
 }
+void run_all_molecules() {
+    std::string prefix = "/mnt/extra_storage/fused_dlpno_data/TNS Dump/";
+    std::vector<std::string> molecules = {"C2H6", "C3H8", "C4H10", "C5H12"};
+    for (const auto &mol : molecules) {
+    std::cout << "Running for molecule: " << mol << std::endl;
+    std::string g0_path = prefix + mol + "/g_m1_m2_k1.txt";
+    std::string g1_path = prefix + mol + "/g_i2_i1_k1.txt";
+    std::string c_path = prefix + mol + "/C_i1_m1_a1i1.txt";
+    FastccTensor<double> g0 = FastccTensor<double>(g0_path, false);
+    FastccTensor<double> g1 = FastccTensor<double>(g1_path, false);
+    FastccTensor<double> c = FastccTensor<double>(c_path, false);
+    g0._infer_dimensionality();
+    g0._infer_shape();
+    c._infer_dimensionality();
+    c._infer_shape();
+    g1._infer_dimensionality();
+    g1._infer_shape();
+    run_eq0_unfused(g0, g1, c);
+    }
+}
 
 int main() {
 
-    std::string prefix = "/mnt/extra_storage/fused_dlpno_data/TNS Dump/";
-    std::vector<std::string> molecules = {"C2H6", "C3H8", "C4H10", "C5H12"};
-    for (const auto& mol : molecules) {
-        std::cout << "Running for molecule: " << mol << std::endl;
-        std::string g0_path = prefix + mol + "/g_m1_m2_k1.txt";
-        std::string g1_path =  prefix + mol + "/g_i2_i1_k1.txt";
-        std::string c_path =  prefix + mol + "/C_i1_m1_a1i1.txt";
-        FastccTensor<double> g0 = FastccTensor<double>(g0_path, false);
-        FastccTensor<double> g1 = FastccTensor<double>(g1_path, false);
-        FastccTensor<double> c = FastccTensor<double>(c_path, false);
-        g0._infer_dimensionality();
-        g0._infer_shape();
-        c._infer_dimensionality();
-        c._infer_shape();
-        g1._infer_dimensionality();
-        g1._infer_shape();
-        run_eq0_unfused(g0, g1, c);
-    }
-  //FastccTensor<double> g0 = FastccTensor<double>("./g_m1_m2_k1.tns", false);
-  //FastccTensor<double> c = FastccTensor<double>("./C_i1_m1_a1.tns", false);
-  //g0._infer_dimensionality();
-  //g0._infer_shape();
-  //c._infer_dimensionality();
-  //c._infer_shape();
-  //FastccTensor<double> g1 = FastccTensor<double>("./g_i2_i1_k1.tns", false);
-  //g1._infer_dimensionality();
-  //g1._infer_shape();
-  ////run_eq0_fused_kouter(g0, g1, c);
-  //run_eq0_fused(g0, g1, c);
+    
+  FastccTensor<double> g0 = FastccTensor<double>("./g_m1_m2_k1.tns", false);
+  FastccTensor<double> c = FastccTensor<double>("./C_i1_m1_a1.tns", false);
+  g0._infer_dimensionality();
+  g0._infer_shape();
+  c._infer_dimensionality();
+  c._infer_shape();
+  FastccTensor<double> g1 = FastccTensor<double>("./g_i2_i1_k1.tns", false);
+  g1._infer_dimensionality();
+  g1._infer_shape();
+  //run_eq0_fused_kouter(g0, g1, c);
+  run_eq0_fused(g0, g1, c);
   //run_eq0_unfused(g0, g1, c);
   
     
-  //fused(
 
   //FastccTensor<double> their_result = FastccTensor<double>("./I_i1_m2_k1_a1.tns", false);
   //their_result._infer_dimensionality();

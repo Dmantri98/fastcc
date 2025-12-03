@@ -1395,6 +1395,11 @@ public:
     GroupedTensor(int dimensionality, BoundedPosition group_coords): group_coords(group_coords){
         this->shape = std::vector<int>(dimensionality, 0);
     }
+    template<typename... Args> GroupedTensor(int dimensionality, BoundedPosition first_group_coords, Args... further_group_coords)
+        : group_coords(first_group_coords) {
+            // This is needed when the inner type needs to forward the further group coords.
+        this->shape = std::vector<int>(dimensionality, 0);
+    }
     void set_shape(std::vector<int>const & shape){
         this->shape = shape;
     }
