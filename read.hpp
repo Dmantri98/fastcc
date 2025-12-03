@@ -95,6 +95,9 @@ template <> FastccTensor<double>::FastccTensor(std::string filename, bool has_he
   }
   this->dimensionality = dimensionality;
   this->shape = new int[dimensionality];
+  for(auto &extent : extents) {
+    extent += 1; // to account for 0 indexing
+  }
   memcpy(this->shape, extents.data(), dimensionality * sizeof(int));
 
   /** TODO remove before flight **/
@@ -102,6 +105,12 @@ template <> FastccTensor<double>::FastccTensor(std::string filename, bool has_he
   for (int i = 0; i < dimensionality; i++) {
     std::cout << this->shape[i] << " ";
   }
+  std::cout << "Percentage density : "
+            << (float(this->nonzeros.size()) /
+                float(std::accumulate(
+                    extents.begin(), extents.end(), 1, std::multiplies<int>())))
+                   * 100.0
+            << "%" << std::endl;
   std::cout << std::endl;
   std::cout << "FastccTensor nnz count: " << this->nonzeros.size() << std::endl;
 }
