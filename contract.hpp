@@ -688,6 +688,9 @@ ListTensor<RES> ListTensor<LEFT>::multiply_3d_tiled(ListTensor<RIGHT> &other, Bo
         auto &myacc = thread_local_accumulators[my_id];
         auto &result_tensor = thread_local_results[my_id];
         uint64_t running_batch = uint64_t(-1);
+        std::sort(left_tile.begin(), left_tile.end(), [](const auto &a, const auto &b) {
+          return a.first < b.first;
+        });
         for (const auto &left_entry : left_tile) {
           auto right_entry = right_tile.find(left_entry.first);
           if (right_entry != right_tile.end()) {
