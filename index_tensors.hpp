@@ -580,6 +580,9 @@ public:
     if (this->tile_size == 0) {
       this->tile_size = 1;
     }
+    this->shape = base_tensor.get_shape() != nullptr
+                      ? std::vector<int>(base_tensor.get_shape(), base_tensor.get_shape() + base_tensor.get_dimensionality())
+                      : std::vector<int>();
     std::vector<int> removed_shape;
     auto _shape = base_tensor.get_shape();
     for (int i = 0; i < base_tensor.get_dimensionality(); i++) {
@@ -625,6 +628,7 @@ public:
     if (this->tile_size == 0) {
       this->tile_size = 1;
     }
+    this->shape = base_tensor.get_nonzeros()[0].get_coords().get_shape();
     std::vector<int> removed_shape = base_tensor.get_nonzeros()[0]
                                          .get_coords()
                                          .remove(index_coords)
@@ -673,6 +677,9 @@ public:
       if(this->indexed_shape.size() == 0){
           this->indexed_shape = nnz.get_coords().gather(index_coords).get_shape();
       }
+      if(this->shape.size() == 0){
+          this->shape = nnz.get_coords().get_shape();
+      }
     if (this->indexed_tensor == nullptr) {
         uint64_t span = 1;
         for (auto &cord : this->removed_shape) {
@@ -711,8 +718,18 @@ public:
   void set_shape(std::vector<int> const& some_shape) {
       this->shape = some_shape;
   }
+  std::vector<int>& get_shape(){
+      return this->shape;
+  }
   std::vector<int>& get_removed_shape(){
       return this->removed_shape;
+  }
+  std::vector<int> gather_from_shape(BoundedPosition& index_coords){
+      std::vector<int> result;
+      for(auto pos: index_coords){
+          result.push_back(this->shape[pos]);
+      }
+      return result;
   }
   uint64_t num_tiles() { return this->ntiles; }
   void destroy(){
@@ -763,6 +780,10 @@ public:
 
   template<class RES, class OTHER>
   ListTensor<RES> fastcc_multiply_parallel(TileIndexedTensor<OTHER>& other);
+
+  template<class RES, class OTHER>
+  ListTensor<RES> einsum_generic(TileIndexedTensor<OTHER>& other,
+                                 BoundedPosition left_batch, BoundedPosition left_contr);
 
   template<class LEFT, class RIGHT>
   void fastcc_mac(TileIndexedTensor<LEFT>& left, TileIndexedTensor<RIGHT>& right, BoundedPosition result_index_coords, int result_tile_size);
