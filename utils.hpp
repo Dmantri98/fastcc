@@ -60,5 +60,32 @@ FastccTensor<float>* create_random_tensor(int dim, int* shape, float sparsity) {
     return tensor;
 }
 
+void delinearize(uint64_t linear_idx, const std::vector<int>& shape, std::vector<int>& coords) {
+    int dim = shape.size();
+    coords.resize(dim);
+    for(int i = dim - 1; i >= 0; --i) {
+        coords[i] = linear_idx % shape[i];
+        linear_idx /= shape[i];
+    }
+}
+
+FastccTensor<double> create_tensor(std::vector<int>&& shape, float sparsity) {
+    uint64_t span = std::accumulate(shape.begin(), shape.end(), 1ULL, std::multiplies<uint64_t>());
+    uint64_t estimated_nnz = static_cast<uint64_t>(span * sparsity);
+    uint64_t step = span / estimated_nnz;
+    std::vector<CoOrdinate> coord_list;
+    for(uint64_t base = 0; base < span; base += step) {
+        std::vector<int> coords;
+        delinearize(base, shape, coords);
+        coord_list.push_back(CoOrdinate(coords));
+    }
+    if(coord_list.size() < estimated_nnz) {
+        std::vector<int> coords;
+        delinearize(step-1, shape, coords);
+        coord_list.push_back(CoOrdinate(coords));
+    }
+    return FastccTensor<double>(coord_list.begin(), coord_list.end());
+}
+
 #endif
 
