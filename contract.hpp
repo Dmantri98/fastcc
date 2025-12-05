@@ -631,6 +631,70 @@ ListTensor<LEFT>::multiply_3d(ListTensor<RIGHT> &other, BoundedPosition left_bat
   return result_tensor;
 }
 
+template <class RES>
+template <class LEFT, class RIGHT>
+void TileIndexedTensor<RES>::einsum_mac(TileIndexedTensor<LEFT> &left, TileIndexedTensor<RIGHT> &right, BoundedPosition left_batch,
+                                        BoundedPosition left_contr, BoundedPosition result_index_coords, int result_tile_size) {
+  assert(left.get_shape().size() > 0);
+  assert(right.get_shape().size() > 0);
+  int num_workers = std::thread::hardware_concurrency() / 2;
+  TileAccumulator<RES> my_accumulator(left.tile_size, right.tile_size);
+  int result_dimensionality = left.get_removed_shape().size() + right.get_removed_shape().size() + left_batch.get_dimensionality();
+  std::vector<int> zeros_like(left_batch.get_dimensionality(), 0);
+  std::vector<int> left_batch_shape = left.gather_from_shape(left_batch);
+  BoundedCoordinate sample_left_batch = BoundedCoordinate(zeros_like.data(), left_batch_shape.data(), left_batch.get_dimensionality());
+  zeros_like = std::vector<int>(left.get_removed_shape().size(), 0);
+  std::vector<int> left_external_shape = left.get_removed_shape();
+  BoundedCoordinate sample_left_external = BoundedCoordinate(zeros_like.data(), left_external_shape.data(), left_external_shape.size());
+  std::vector<int> left_bc_shape = left.indexed_shape;
+  zeros_like = std::vector<int>(left.indexed_shape.size(), 0);
+  BoundedCoordinate sample_left_bc = BoundedCoordinate(zeros_like.data(), left_bc_shape.data(), left_bc_shape.size());
+  std::vector<int> right_external_shape = right.get_removed_shape();
+  zeros_like = std::vector<int>(right_external_shape.size(), 0);
+  BoundedCoordinate sample_right_external = BoundedCoordinate(zeros_like.data(), right_external_shape.data(), right_external_shape.size());
+  for (int i = 0; i < left.num_tiles(); i++) {
+    std::sort(left.indexed_tensor[i].begin(), left.indexed_tensor[i].end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+  }
+  this->tile_size = result_tile_size;
+  for (int i = 0; i < left.num_tiles(); i++) {
+    for (int j = 0; j < right.num_tiles(); j++) {
+      auto &left_tile = left.indexed_tensor[i];
+      auto &right_tile = right.indexed_tensor[j];
+        my_accumulator.reset_accumulator(i, j);
+        uint64_t running_batch = uint64_t(-1);
+        auto left_tile_begin = left_tile.begin();
+        auto left_tile_end = left_tile.end();
+
+        for (auto left_entry : left_tile) {
+          auto right_entry = right_tile.find(left_entry.first);
+          if (right_entry != right_tile.end()) {
+            uint64_t batch_index = BoundedCoordinate(left_entry.first, sample_left_bc).gather_linearize(left_batch);
+            if (batch_index != running_batch) {
+              if (running_batch != uint64_t(-1)) {
+                my_accumulator.drain_into(*this, running_batch, sample_left_batch, sample_left_external, sample_right_external, result_index_coords);
+              }
+              running_batch = batch_index;
+            }
+            for (auto &left_ev : left_entry.second) {
+              for (auto &right_ev : right_entry->second) {
+                uint64_t co_ordinate = left_ev.first * right.tile_size + right_ev.first;
+                my_accumulator.update(co_ordinate, left_ev.second * right_ev.second);
+              }
+            }
+          }
+        }
+        if (running_batch != uint64_t(-1))
+          my_accumulator.drain_into(*this, running_batch, sample_left_batch, sample_left_external, sample_right_external, result_index_coords);
+    }
+  }
+  my_accumulator.destroy();
+  std::vector<int> res_shape_vec;
+  res_shape_vec.insert(res_shape_vec.end(), left_batch_shape.begin(), left_batch_shape.end());
+  res_shape_vec.insert(res_shape_vec.end(), left_external_shape.begin(), left_external_shape.end());
+  res_shape_vec.insert(res_shape_vec.end(), right_external_shape.begin(), right_external_shape.end());
+  this->set_shape(res_shape_vec);
+}
+
 template <class LEFT>
 template <class RES, class RIGHT>
 ListTensor<RES> ListTensor<LEFT>::multiply_3d_tiled(ListTensor<RIGHT> &other, BoundedPosition left_batch, BoundedPosition left_contr,
@@ -674,6 +738,7 @@ ListTensor<RES> ListTensor<LEFT>::multiply_3d_tiled(ListTensor<RIGHT> &other, Bo
   right_indexed->destroy();
   return result_tensor;
 }
+
 
 template <class LEFT>
 template <class RES, class RIGHT>

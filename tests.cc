@@ -854,8 +854,85 @@ TEST_F(DLPNOBatchMultiplyTest, ListTensorBCEMultiply){
     EXPECT_EQ(result_tensor, ground_truth);
 }
 
+TEST_F(DLPNOBatchMultiplyTest, TileIndexedBCEMultiply){
+    BoundedPosition left_batch({0});
+    BoundedPosition left_contr({2});
+    BoundedPosition left_external({1});
+    BoundedPosition right_batch({0});
+    BoundedPosition right_contr({2});
+    BoundedPosition right_external({1});
+    TileIndexedTensor<float> left = TileIndexedTensor<float>(*this->left_tensor, CoOrdinate({0, 2}), 8);
+    TileIndexedTensor<float> right = TileIndexedTensor<float>(*this->right_tensor, CoOrdinate({0, 2}), 8);
+    ListTensor<float> result = left.einsum_generic<float>(right, left_batch, left_contr);
+    EXPECT_EQ(result.get_dimensionality(), 3);
+    FastccTensor<float> ground_truth(100);
+    for (int b = 0; b < B; b++) {
+        for (int l = 0; l < L; l++) {
+            for (int r = 0; r < R; r++) {
+                auto res_nnz = 0.0;
+                for (int c = 0; c < C; c++) {
+                    auto left = (*this->left_tensor)[CoOrdinate({b, l, c})];
+                    auto right = (*this->right_tensor)[CoOrdinate({b, r, c})];
+                    res_nnz += left * right;
+                }
+                if (res_nnz != 0.0) {
+                    NNZ<float> nnz(res_nnz, CoOrdinate({b, l, r}));
+                    ground_truth.get_nonzeros().push_back(nnz);
+                }
+            }
+        }
+    }
+    EXPECT_EQ(result.compute_nnz_count(), ground_truth.get_size());
+    ground_truth._infer_dimensionality();
+    ground_truth._infer_shape();
+    ground_truth.sort_nnz();
+    FastccTensor<float> result_tensor = result.to_tensor();
+    result_tensor._infer_dimensionality();
+    result_tensor._infer_shape();
+    result_tensor.sort_nnz();
+    EXPECT_EQ(result_tensor, ground_truth);
+}
 
-
+TEST_F(DLPNOBatchMultiplyTest, TileIndexedBCEMac){
+    BoundedPosition left_batch({0});
+    BoundedPosition left_contr({2});
+    BoundedPosition left_external({1});
+    BoundedPosition right_batch({0});
+    BoundedPosition right_contr({2});
+    BoundedPosition right_external({1});
+    TileIndexedTensor<float> left = TileIndexedTensor<float>(*this->left_tensor, CoOrdinate({0, 2}), 8);
+    TileIndexedTensor<float> right = TileIndexedTensor<float>(*this->right_tensor, CoOrdinate({0, 2}), 8);
+    TileIndexedTensor<float> result_tiled;
+    result_tiled.einsum_mac(left, right, left_batch, left_contr, BoundedPosition({1}), 8);
+    ListTensor<float> result = ListTensor<float>(result_tiled);
+    EXPECT_EQ(result.get_dimensionality(), 3);
+    FastccTensor<float> ground_truth(100);
+    for (int b = 0; b < B; b++) {
+        for (int l = 0; l < L; l++) {
+            for (int r = 0; r < R; r++) {
+                auto res_nnz = 0.0;
+                for (int c = 0; c < C; c++) {
+                    auto left = (*this->left_tensor)[CoOrdinate({b, l, c})];
+                    auto right = (*this->right_tensor)[CoOrdinate({b, r, c})];
+                    res_nnz += left * right;
+                }
+                if (res_nnz != 0.0) {
+                    NNZ<float> nnz(res_nnz, CoOrdinate({b, l, r}));
+                    ground_truth.get_nonzeros().push_back(nnz);
+                }
+            }
+        }
+    }
+    EXPECT_EQ(result.compute_nnz_count(), ground_truth.get_size());
+    ground_truth._infer_dimensionality();
+    ground_truth._infer_shape();
+    ground_truth.sort_nnz();
+    FastccTensor<float> result_tensor = result.to_tensor();
+    result_tensor._infer_dimensionality();
+    result_tensor._infer_shape();
+    result_tensor.sort_nnz();
+    EXPECT_EQ(result_tensor, ground_truth);
+}
 
 TEST_F(DLPNOBatchMultiplyTest, BCEMultiply){
     CoOrdinate left_batch({0});
