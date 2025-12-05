@@ -353,17 +353,7 @@ TEST_F(FastccTensorMultiplyTest, CETileIndexedMultiply) {
     GroupedTensor<ListTensor<float>> grouped_result(4, BoundedPosition({0})); 
     TileIndexedTensor<float> tile_left(*this->left_tensor, left_contr, 8);
     TileIndexedTensor<float> tile_right(*this->right_tensor, right_contr, 8);
-    BoundedCoordinate sample_left = this->left_tensor->get_nonzeros()
-                                          .front()
-                                          .get_coords()
-                                          .remove(left_contr)
-                                          .get_bounded();
-    BoundedCoordinate sample_right = this->right_tensor->get_nonzeros()
-                                         .front()
-                                         .get_coords()
-                                         .remove(right_contr)
-                                         .get_bounded();
-    grouped_result.fastcc_mac<float>(tile_left, tile_right, sample_left, sample_right);
+    grouped_result.fastcc_mac<float>(tile_left, tile_right);
     ListTensor<float> result_flattened = ListTensor<float>(grouped_result);
 
     // Check the dimensions of the result tensor
@@ -419,17 +409,7 @@ TEST_F(FastccTensorMultiplyTest, CETileIndexedMultiply_Parallel) {
     GroupedTensor<ListTensor<float>> grouped_result(4, BoundedPosition({0})); 
     TileIndexedTensor<float> tile_left(*this->left_tensor, left_contr, 8);
     TileIndexedTensor<float> tile_right(*this->right_tensor, right_contr, 8);
-    BoundedCoordinate sample_left = this->left_tensor->get_nonzeros()
-                                          .front()
-                                          .get_coords()
-                                          .remove(left_contr)
-                                          .get_bounded();
-    BoundedCoordinate sample_right = this->right_tensor->get_nonzeros()
-                                         .front()
-                                         .get_coords()
-                                         .remove(right_contr)
-                                         .get_bounded();
-    grouped_result.fastcc_mac_parallel<float>(tile_left, tile_right, sample_left, sample_right);
+    grouped_result.fastcc_mac_parallel<float>(tile_left, tile_right);
     ListTensor<float> result_flattened = ListTensor<float>(grouped_result);
 
     // Check the dimensions of the result tensor
@@ -566,17 +546,7 @@ TEST_F(FastccTensorMultiplyTest, CETileIndexedTiledMultiply) {
     GroupedTensor<TileIndexedTensor<float>> grouped_result(4, BoundedPosition({0})); 
     TileIndexedTensor<float> tile_left(*this->left_tensor, left_contr, 8);
     TileIndexedTensor<float> tile_right(*this->right_tensor, right_contr, 8);
-    BoundedCoordinate sample_left = this->left_tensor->get_nonzeros()
-                                          .front()
-                                          .get_coords()
-                                          .remove(left_contr)
-                                          .get_bounded();
-    BoundedCoordinate sample_right = this->right_tensor->get_nonzeros()
-                                         .front()
-                                         .get_coords()
-                                         .remove(right_contr)
-                                         .get_bounded();
-    grouped_result.fastcc_mac<float>(tile_left, tile_right, sample_left, sample_right, 4, BoundedPosition({0}), BoundedPosition({1}));
+    grouped_result.fastcc_mac<float>(tile_left, tile_right, 4, BoundedPosition({0}), BoundedPosition({1}));
     ListTensor<float> result_flattened = ListTensor<float>(grouped_result);
 
     // Check the dimensions of the result tensor
@@ -632,17 +602,7 @@ TEST_F(FastccTensorMultiplyTest, CETileIndexedTiledMultiply_Parallel) {
     GroupedTensor<TileIndexedTensor<float>> grouped_result(4, BoundedPosition({0})); 
     TileIndexedTensor<float> tile_left(*this->left_tensor, left_contr, 8);
     TileIndexedTensor<float> tile_right(*this->right_tensor, right_contr, 8);
-    BoundedCoordinate sample_left = this->left_tensor->get_nonzeros()
-                                          .front()
-                                          .get_coords()
-                                          .remove(left_contr)
-                                          .get_bounded();
-    BoundedCoordinate sample_right = this->right_tensor->get_nonzeros()
-                                         .front()
-                                         .get_coords()
-                                         .remove(right_contr)
-                                         .get_bounded();
-    grouped_result.fastcc_mac_parallel<float>(tile_left, tile_right, sample_left, sample_right, 4, BoundedPosition({0}), BoundedPosition({1}));
+    grouped_result.fastcc_mac_parallel<float>(tile_left, tile_right, 4, BoundedPosition({0}), BoundedPosition({1}));
     ListTensor<float> result_flattened = ListTensor<float>(grouped_result);
 
     // Check the dimensions of the result tensor

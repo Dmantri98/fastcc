@@ -1506,13 +1506,18 @@ public:
     // This kernel does not set the shape for the result type, need to call set_shape beforehand.
     // The variadic args should include the group coords for the top-level (this) grouped tensor, and then for each inner level in-order.
     template<typename left, typename right, typename... Args> void fastcc_mac(TileIndexedTensor<left> &left_indexed,
-            TileIndexedTensor<right> &right_indexed, BoundedCoordinate& sample_left, BoundedCoordinate &sample_right,
-            int tile_size = 512, Args... all_index_args) {
+            TileIndexedTensor<right> &right_indexed, int tile_size = 512, Args... all_index_args) {
         assert((tile_size & (tile_size - 1)) == 0); // tile size must be power of 2
         assert(this->shape.size() > 0);
 
         uint64_t left_inner_max = left_indexed.tile_size;
         uint64_t right_inner_max = right_indexed.tile_size;
+        std::vector<int> zeros_like = std::vector<int>(left_indexed.get_removed_shape().size(), 0);
+        BoundedCoordinate sample_left =
+            BoundedCoordinate(zeros_like.data(), left_indexed.get_removed_shape().data(), left_indexed.get_removed_shape().size());
+        zeros_like = std::vector<int>(right_indexed.get_removed_shape().size(), 0);
+        BoundedCoordinate sample_right =
+            BoundedCoordinate(zeros_like.data(), right_indexed.get_removed_shape().data(), right_indexed.get_removed_shape().size());
 
         TileAccumulator<data_type> myacc = TileAccumulator<data_type>(left_inner_max, right_inner_max);
 
@@ -1541,13 +1546,18 @@ public:
     }
 
     template<typename left, typename right, typename... Args> void fastcc_mac_parallel(TileIndexedTensor<left> &left_indexed,
-            TileIndexedTensor<right> &right_indexed, BoundedCoordinate& sample_left, BoundedCoordinate &sample_right,
-            int tile_size = 512, Args... all_index_args) {
+            TileIndexedTensor<right> &right_indexed, int tile_size = 512, Args... all_index_args) {
         assert((tile_size & (tile_size - 1)) == 0);
         assert(this->shape.size() > 0);
 
         uint64_t left_inner_max = left_indexed.tile_size;
         uint64_t right_inner_max = right_indexed.tile_size;
+        std::vector<int> zeros_like = std::vector<int>(left_indexed.get_removed_shape().size(), 0);
+        BoundedCoordinate sample_left =
+            BoundedCoordinate(zeros_like.data(), left_indexed.get_removed_shape().data(), left_indexed.get_removed_shape().size());
+        zeros_like = std::vector<int>(right_indexed.get_removed_shape().size(), 0);
+        BoundedCoordinate sample_right =
+            BoundedCoordinate(zeros_like.data(), right_indexed.get_removed_shape().data(), right_indexed.get_removed_shape().size());
 
         int num_workers = std::thread::hardware_concurrency();
         tf::Taskflow taskflow;

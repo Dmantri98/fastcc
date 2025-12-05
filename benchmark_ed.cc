@@ -87,7 +87,7 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
   gi0_shape.insert(gi0_shape.end(), sample_right_shape.begin(),sample_right_shape.end());
   gi0_inplace.set_shape(gi0_shape);
   std::cout<<"Gonna run first contraction to form intermediate tensor"<<std::endl;
-  gi0_inplace.fastcc_mac_parallel(tg0, tc0, sample_left, sample_right, tile_size, BoundedPosition({2}), BoundedPosition({0}));
+  gi0_inplace.fastcc_mac_parallel(tg0, tc0, tile_size, BoundedPosition({2}), BoundedPosition({0}));
     std::chrono::high_resolution_clock::time_point t_firstmul =
       std::chrono::high_resolution_clock::now();
   auto time_span_firstmul =
