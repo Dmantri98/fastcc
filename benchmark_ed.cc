@@ -12,6 +12,14 @@
 static float scaling_factor = 50.5;
 
 
+void try_fused(){
+    SparseSymbol u1, u2, k1, a1, a2, i1, i2;
+    TensorRef g0({u1, u2, k1}), g1({i2, i1, k1}), c({i1, u1, a1});
+    TensorRef res({i2, i1, a1, a2});
+    TensorRef int0({i1, u2, k1, a1});
+    int0({i1, u2, k1, a1}) = g0({u1, u2, k1}) * c({i1, u1, a1});
+}
+
 void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
                    FastccTensor<double> &c) {
   // g0(u1, u2, k1) * c(i1, u1, a1) = I0(u2, k1, i1, a1)
