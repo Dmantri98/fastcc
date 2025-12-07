@@ -1,4 +1,5 @@
 #include "contract.hpp"
+#include "sparse_iterations.hpp"
 #include "taco.h"
 #include "ittnotify.h"
 #include "read.hpp"
@@ -17,14 +18,6 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
   // I0(u2, k1, i1, a1) * c(i2, u2, a2) = I1(k1, i1, a1, i2, a2)
   // g1(i2, i1, k1) * I1(k1, i1, a1, i2, a2) = R(i2, i1, a1, a2)
   //
-  //// fused structure for this can be
-  // for i1 in c0 and g1-1
-  //    for i2 in c0 and g1[i1]-0
-  //        g0(u1, u2, k1) * c[i1](u1, a1) = I0(u2, k1, a1)
-  //        I0(u2, k1, a1) * c[i2](u2, a2) = I1(k1, a1, a2)
-  //        g1[i2][i1](k1) * I1(k1, a1, a2) = R[i1,i2](a1, a2)
-  //
-  
   //or 
   // g0(u1, u2, k1) * c(i1, u1, a1) = I0(u2, k1, i1, a1)
   // for i1 in i0-2
@@ -33,6 +26,8 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
   //        g1[i2][i1](k1) * I1(k1, a1, a2) = R[i1,i2](a1, a2)
 
   int tile_size = 512;
+  int mo = c.get_shape()[0];
+  int mu = g0.get_shape()[0];
   int df = g0.get_shape()[2];
   int pno = c.get_shape()[2];
   GroupedTensor<GroupedTensor<TileIndexedTensor<double>>> gg1 =
@@ -45,46 +40,15 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
       TileIndexedTensor<double>(g0, CoOrdinate({0}), tile_size);
   TileIndexedTensor<double> tc0 =
       TileIndexedTensor<double>(c, CoOrdinate({1}), tile_size);
-  std::vector<uint64_t> ispace_0_left;
-  std::vector<int> i1_shape = {df, pno, pno};
-  gc0.get_keys(ispace_0_left);
-
-  BoundedCoordinate i_sample = c.get_nonzeros()
-                                   .front()
-                                   .get_coords()
-                                   .gather(BoundedPosition({0}))
-                                   .get_bounded();
-  BoundedCoordinate j_sample = g1.get_nonzeros()
-                                   .front()
-                                   .get_coords()
-                                   .gather(BoundedPosition({0}))
-                                   .get_bounded();
-  int* outer_shape = new int[2];
-  BoundedCoordinate(i_sample, j_sample).get_shape(outer_shape);
+  std::vector<int> i1_shape = {df, pno, pno}, mo_shape = {mo}, outer_shape = {mo, mo};
   int num_workers = std::thread::hardware_concurrency()/2;
-  //int num_workers = 1;
   std::vector<ListTensor<ListTensor<double>>> thread_results(num_workers);
   tf::Taskflow taskflow;
   tf::Executor executor(num_workers);
-  //__itt_resume();
   std::chrono::high_resolution_clock::time_point t0 =
       std::chrono::high_resolution_clock::now();
   GroupedTensor<TileIndexedTensor<double>> gi0_inplace(4, BoundedPosition({2}));
-  BoundedCoordinate sample_left = g0.get_nonzeros()
-                                      .front()
-                                      .get_coords()
-                                      .remove(BoundedPosition({0}))
-                                      .get_bounded();
-  BoundedCoordinate sample_right = c.get_nonzeros()
-                                       .front()
-                                       .get_coords()
-                                       .remove(BoundedPosition({1}))
-                                       .get_bounded();
-  std::vector<int> gi0_shape;
-  std::vector<int> sample_left_shape = sample_left.get_shape();
-  std::vector<int> sample_right_shape = sample_right.get_shape();
-  gi0_shape.insert(gi0_shape.end(), sample_left_shape.begin(), sample_left_shape.end());
-  gi0_shape.insert(gi0_shape.end(), sample_right_shape.begin(),sample_right_shape.end());
+  std::vector<int> gi0_shape = {mo, mu, df, pno};
   gi0_inplace.set_shape(gi0_shape);
   std::cout<<"Gonna run first contraction to form intermediate tensor"<<std::endl;
   gi0_inplace.fastcc_mac_parallel(tg0, tc0, tile_size, BoundedPosition({2}), BoundedPosition({0}));
@@ -95,28 +59,17 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
   std::cout << "Time for first unfused multiply: " << time_span_firstmul.count() << std::endl;
   std::cout<<"Number of non-zeros in intermediate tensor: "<<gi0_inplace.compute_nnz_count()<<std::endl;
 
-  std::vector<uint64_t> ispace_0;
-  gi0_inplace.get_keys(ispace_0);
-  __itt_resume();
-  for (int i : ispace_0) {
-    std::vector<uint64_t> jspace_0_left = ispace_0_left, jspace_0_right;
-    GroupedTensor<TileIndexedTensor<double>> &g1_slice = gg1[i];
-    g1_slice.get_keys(jspace_0_right);
-    std::sort(jspace_0_right.begin(), jspace_0_right.end());
-    std::sort(jspace_0_left.begin(), jspace_0_left.end());
-    TileIndexedTensor<double> &gi0_slice = gi0_inplace[i];
-    std::vector<uint64_t> jspace_0;
-    std::set_intersection(jspace_0_left.begin(), jspace_0_left.end(),
-                              jspace_0_right.begin(), jspace_0_right.end(),
-                              std::back_inserter(jspace_0));
-    for (int j : jspace_0){
+  SparseCoIterator ispace(gi0_inplace, gg1);
+  for (int i : ispace) {
+    SparseCoIterator jspace(gg1[i], gc0);
+    for (int j : jspace){
       taskflow.emplace([&, i, j]() {
         int my_id = executor.this_worker_id();
         TileIndexedTensor<double> i1;
-        i1.fastcc_mac(gi0_slice, gc0[j], BoundedPosition({0}), 1024);
-        ListTensor<double> r_ij = g1_slice[j].fastcc_multiply<double>(i1);
+        i1.fastcc_mac(gi0_inplace[i], gc0[j], BoundedPosition({0}), 1024);
+        ListTensor<double> r_ij = gg1[i][j].fastcc_multiply<double>(i1);
         i1.destroy();
-        thread_results[my_id].push_nnz(r_ij, i, i_sample, j, j_sample);
+        thread_results[my_id].push_nnz(r_ij, i, mo_shape, j, mo_shape);
       });
     }
   }
@@ -124,8 +77,7 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1,
   for (int i = 1; i < num_workers; i++) {
     thread_results[0].concatenate(thread_results[i]);
   }
-  thread_results[0].set_shape(outer_shape);
-  __itt_pause();
+  thread_results[0].set_shape(outer_shape.data());
   std::chrono::high_resolution_clock::time_point t1 =
       std::chrono::high_resolution_clock::now();
   auto time_span =
