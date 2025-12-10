@@ -5,6 +5,7 @@
 #include <climits>
 #include <iostream>
 #include <string>
+#define THRESH 1e-6
 
 template <> FastccTensor<float>::FastccTensor(std::string filename, bool has_header) {
   std::cout << "Reading tensor from file: " << filename << std::endl;
@@ -39,6 +40,9 @@ template <> FastccTensor<float>::FastccTensor(std::string filename, bool has_hea
       assert(dimensionality == nnz_data.size());
     }
     float nnz_val = std::stod(line.substr(0, pos));
+    if (std::abs(nnz_val) < THRESH) {
+      continue;
+    }
     CoOrdinate this_coords = CoOrdinate(nnz_data);
     NNZ<float> this_nnz = NNZ<float>(nnz_val, this_coords);
     this->nonzeros.push_back(this_nnz);
@@ -89,6 +93,9 @@ template <> FastccTensor<double>::FastccTensor(std::string filename, bool has_he
       assert(dimensionality == nnz_data.size());
     }
     double nnz_val = std::stod(line.substr(0, pos));
+    if (std::abs(nnz_val) < THRESH) {
+      continue;
+    }
     CoOrdinate this_coords = CoOrdinate(nnz_data);
     NNZ<double> this_nnz = NNZ<double>(nnz_val, this_coords);
     this->nonzeros.push_back(this_nnz);
