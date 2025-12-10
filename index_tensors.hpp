@@ -375,6 +375,7 @@ public:
   }
 
   CoOrdinate& get_coords() { return coords; }
+  CoOrdinate const & get_coords() const { return coords; }
 
   // Constructor for a given value and coordinates
   NNZ(DT data, int dimensionality, int *coords)
@@ -1664,6 +1665,12 @@ public:
         }
         uint64_t operator*() const {
             return internal_iter->first;
+        }
+        void operator++(int) {
+            ++internal_iter;
+        }
+        bool operator<(const key_iterator& other) const {
+            return internal_iter < other.internal_iter;
         }
     };
     key_iterator keys_begin() {

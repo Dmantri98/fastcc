@@ -12,7 +12,7 @@
 #include <iostream>
 #include <variant>
 #include <vector>
-#define DIMENSIONALITY 6
+#define DIMENSIONALITY 7
 #define GOOD_PRIME 3145739
 
 class CoOrdinate;
@@ -641,6 +641,17 @@ CoOrdinate(std::initializer_list<int> const &data) {
       }
     }
     return linearlized_cord;
+  }
+  CoOrdinate coarsen(int factor) const {
+    std::vector<int> new_coords;
+    for (auto const &cord : coords) {
+      new_coords.push_back(cord / factor + (cord % factor > 0 ? 1 : 0));
+    }
+    std::vector<int> new_shape;
+    for (auto const &shape : max_indices) {
+      new_shape.push_back(shape / factor + (shape % factor > 0 ? 1 : 0));
+    }
+    return CoOrdinate(new_coords, new_shape);
   }
 
   uint64_t get_linearized_max() const {

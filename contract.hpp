@@ -6,6 +6,7 @@
 #include "types.hpp"
 #include "index_tensors.hpp"
 #include <algorithm>
+#include <execution>
 //#include <ankerl/unordered_dense.h>
 #include "unordered_dense/include/ankerl/unordered_dense.h"
 #include <omp.h>
@@ -140,6 +141,30 @@ public:
         nnz.get_coords().set_shape(shape_vec);
       }
     }
+  }
+
+  FastccTensor<DT> coarsen(int factor = 2){
+      // iterate over non-zeros, divide each coordinate by factor of factor, and sum duplicates
+      // return a new FastccTensor
+      // if factor doesn't divide the co-ordinate, round up
+      //
+      // e.g. if factor = 2, and coordinate is 3, new coordinate is 2
+      this->_infer_dimensionality();
+      this->_infer_shape();
+      this->sort_nnz();
+      FastccTensor<DT> result;
+      CoOrdinate prev_coord = CoOrdinate(std::vector<int>(this->get_dimensionality(), -1));
+      for(auto &nnz : this->nonzeros){
+          CoOrdinate new_coord = nnz.get_coords().coarsen(factor);
+          if(new_coord == prev_coord){
+              continue;
+          }
+          else{
+              result.nonzeros.push_back(NNZ<DT>(nnz.get_data(), new_coord));
+              prev_coord = new_coord;
+          }
+      }
+      return result;
   }
 
 template <class RES, class RIGHT>
@@ -473,7 +498,7 @@ template <class RES, class RIGHT>
     return DT();
   }
   void sort_nnz(){
-    std::sort(nonzeros.begin(), nonzeros.end(), [](NNZ<DT> &a, NNZ<DT> &b) {
+    std::sort(std::execution::par_unseq, nonzeros.begin(), nonzeros.end(), [](NNZ<DT> const &a, NNZ<DT> const &b) {
       return a.get_coords() < b.get_coords();
     });
   }
