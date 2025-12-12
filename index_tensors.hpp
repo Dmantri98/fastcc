@@ -477,6 +477,7 @@ public:
       auto lowest_iter = indexed_tensor.find(outer_index);
 
       if (lowest_iter != indexed_tensor.end()) {
+          //std::cout<<"Collision detected in SmallIndexedTensor construction at "<<current->get_nnz().get_coords().to_string()<<std::endl;
               lowest_iter->second.push_back(
                   {inner_index, current->get_nnz().get_data()});
       } else {
@@ -586,10 +587,11 @@ public:
                       : std::vector<int>();
     std::vector<int> removed_shape;
     auto _shape = base_tensor.get_shape();
+    for(auto pos: index_coords){
+        this->indexed_shape.push_back(_shape[pos]);
+    }
     for (int i = 0; i < base_tensor.get_dimensionality(); i++) {
-      if (index_coords.has_position(i))
-              this->indexed_shape.push_back(_shape[i]);
-      else
+      if (!index_coords.has_position(i))
         removed_shape.push_back(_shape[i]);
     }
     this->removed_shape = removed_shape;
@@ -597,13 +599,17 @@ public:
     for (auto &cord : removed_shape) {
       span *= (cord + 1);
     }
+    if(span < tile_size){
+        this->tile_size = span;
+    }
     this->ntiles = (span / tile_size) + (span % tile_size != 0);
     this->indexed_tensor = new middle_map[this->ntiles];
     int num_threads = std::min((uint64_t)this->ntiles, (uint64_t)std::thread::hardware_concurrency()/8);
     if( num_threads == 0){
         num_threads = 1;
     }
-#pragma omp parallel num_threads(num_threads) shared(indexed_tensor)
+    std::cout<<"Using "<<num_threads<<" threads for TileIndexedTensor construction."<<" numnber of tiles: "<<this->ntiles<<std::endl;
+#pragma omp parallel num_threads(num_threads) shared(indexed_tensor, base_tensor)
     for (NNZNode<DT> *current = base_tensor.get_head(); current != nullptr;
          current = current->get_next()) {
       uint64_t remaining = current->get_nnz().get_coords().remove_linearize(index_coords, removed_shape);
@@ -643,22 +649,28 @@ public:
     for (auto &cord : removed_shape) {
       span *= (cord + 1);
     }
+    if(span < tile_size){
+        this->tile_size = span;
+    }
     this->ntiles = (span / tile_size) + (span % tile_size != 0);
     this->indexed_tensor = new middle_map[this->ntiles];
     //this->indexed_tensor = (middle_map *)calloc(this->ntiles, sizeof(middle_map));
     //for(int i = 0; i < this->ntiles; i++){
     //    indexed_tensor[i] = middle_map();
     //}
-    int num_threads = std::min((uint64_t)this->ntiles, (uint64_t)std::thread::hardware_concurrency()/4);
+    int num_threads = std::min((uint64_t)this->ntiles, (uint64_t)std::thread::hardware_concurrency()/2);
     if( num_threads == 0){
         num_threads = 1;
     }
-#pragma omp parallel num_threads(num_threads) shared(indexed_tensor)
+    std::cout<<"Using "<<num_threads<<" threads for TileIndexedTensor construction."<<" numnber of tiles: "<<this->ntiles<<std::endl;
+    std::cout<<"Number of nonzeros in base tensor: "<<base_tensor.get_size()<<std::endl;
+#pragma omp parallel num_threads(num_threads) shared(indexed_tensor, base_tensor)
     for (auto &nnz : base_tensor) {
       uint64_t remaining = nnz.get_coords().remove_linearize(index_coords, removed_shape);
       uint64_t tile = remaining / this->tile_size;
-      if (tile % num_threads != omp_get_thread_num())
+      if (tile % num_threads != omp_get_thread_num()){
           continue;
+      }
       uint64_t contraction_index = nnz.get_coords().gather_linearize(index_coords);
       uint64_t inner = remaining % this->tile_size;
       DT data = nnz.get_data();
@@ -685,6 +697,9 @@ public:
         uint64_t span = 1;
         for (auto &cord : this->removed_shape) {
             span *= (cord + 1);
+        }
+        if(span < tile_size){
+            this->tile_size = span;
         }
         this->ntiles = (span / tile_size) + (span % tile_size != 0);
         this->indexed_tensor = new middle_map[this->ntiles];
@@ -718,6 +733,11 @@ public:
   }
   void set_shape(std::vector<int> const& some_shape) {
       this->shape = some_shape;
+  }
+  void sort_keys() {
+    for (int i = 0; i < this->num_tiles(); i++) {
+      std::sort(this->indexed_tensor[i].begin(), this->indexed_tensor[i].end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    }
   }
   std::vector<int>& get_shape(){
       return this->shape;
@@ -1139,7 +1159,7 @@ private:
   uint8_t *bitmask;
   uint64_t *active_positions;
   uint64_t pos_iter = 0;
-  int global_count = 0;
+  uint64_t global_count = 0;
   int num_tiles = 1;
   uint64_t left_tile_dim = 0;
   uint64_t right_tile_dim = 0;
@@ -1150,7 +1170,7 @@ public:
   TileAccumulator(int left_tile_dim, int right_tile_dim)
       : left_tile_dim(left_tile_dim), right_tile_dim(right_tile_dim) {
     int tile_area = left_tile_dim * right_tile_dim;
-    assert(((right_tile_dim & (right_tile_dim - 1)) == 0));
+    //assert(((right_tile_dim & (right_tile_dim - 1)) == 0));
     //my_heap = new ManagedHeap(left_tile_dim * right_tile_dim * (sizeof(DT) + sizeof(uint8_t) + sizeof(uint64_t)));
     this->data_accumulator = (DT *)calloc(tile_area, sizeof(DT));
     this->bitmask = (uint8_t *)calloc((tile_area / 8 + 1), sizeof(uint8_t));
