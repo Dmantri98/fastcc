@@ -664,6 +664,8 @@ void TileIndexedTensor<RES>::einsum_mac(TileIndexedTensor<LEFT> &left, TileIndex
   assert(right.get_shape().size() > 0);
   int num_workers = std::thread::hardware_concurrency() / 2;
   TileAccumulator<RES> my_accumulator(left.tile_size, right.tile_size);
+  //std::cout<<"Starting einsum mac with "<<left.num_tiles()<<" left tiles and "<<right.num_tiles()<<" right tiles."<<std::endl;
+  //std::cout<<"Left tile size: "<<left.tile_size<<", right tile size: "<<right.tile_size<<std::endl;
   int result_dimensionality = left.get_removed_shape().size() + right.get_removed_shape().size() + left_batch.get_dimensionality();
   std::vector<int> zeros_like(left_batch.get_dimensionality(), 0);
   std::vector<int> left_batch_shape = left.gather_from_shape(left_batch);
@@ -672,14 +674,19 @@ void TileIndexedTensor<RES>::einsum_mac(TileIndexedTensor<LEFT> &left, TileIndex
   std::vector<int> left_external_shape = left.get_removed_shape();
   BoundedCoordinate sample_left_external = BoundedCoordinate(zeros_like.data(), left_external_shape.data(), left_external_shape.size());
   std::vector<int> left_bc_shape = left.indexed_shape;
+  assert(left_bc_shape.size() == left_batch.get_dimensionality() + left_contr.get_dimensionality());
   zeros_like = std::vector<int>(left.indexed_shape.size(), 0);
   BoundedCoordinate sample_left_bc = BoundedCoordinate(zeros_like.data(), left_bc_shape.data(), left_bc_shape.size());
+  //std::cout<<"sample_left_bc "<<sample_left_bc.to_string()<<std::endl;
   std::vector<int> right_external_shape = right.get_removed_shape();
   zeros_like = std::vector<int>(right_external_shape.size(), 0);
   BoundedCoordinate sample_right_external = BoundedCoordinate(zeros_like.data(), right_external_shape.data(), right_external_shape.size());
-  for (int i = 0; i < left.num_tiles(); i++) {
-    std::sort(left.indexed_tensor[i].begin(), left.indexed_tensor[i].end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+std::vector<int> batch_within_bc_dims;
+  for(int i = 0; i < left_batch.get_dimensionality(); i++){
+      batch_within_bc_dims.push_back(i);
   }
+  BoundedPosition left_batch_within_bc = BoundedPosition(batch_within_bc_dims.begin(), batch_within_bc_dims.end());
+  assert(sample_right_external.get_dimensionality() == right.get_removed_shape().size());
   this->tile_size = result_tile_size;
   for (int i = 0; i < left.num_tiles(); i++) {
     for (int j = 0; j < right.num_tiles(); j++) {
@@ -693,7 +700,7 @@ void TileIndexedTensor<RES>::einsum_mac(TileIndexedTensor<LEFT> &left, TileIndex
         for (auto left_entry : left_tile) {
           auto right_entry = right_tile.find(left_entry.first);
           if (right_entry != right_tile.end()) {
-            uint64_t batch_index = BoundedCoordinate(left_entry.first, sample_left_bc).gather_linearize(left_batch);
+            uint64_t batch_index = BoundedCoordinate(left_entry.first, sample_left_bc).gather_linearize(left_batch_within_bc);
             if (batch_index != running_batch) {
               if (running_batch != uint64_t(-1)) {
                 my_accumulator.drain_into(*this, running_batch, sample_left_batch, sample_left_external, sample_right_external, result_index_coords);
@@ -744,24 +751,24 @@ ListTensor<RES> ListTensor<LEFT>::multiply_3d_tiled(ListTensor<RIGHT> &other, Bo
   TileIndexedTensor<LEFT> *left_indexed = nullptr;
   TileIndexedTensor<RIGHT> *right_indexed = nullptr;
   int left_tile_size = tile_size, right_tile_size = tile_size;
-  if (sample_left_external.get_dimensionality() == 0) {
-    left_tile_size = 1;
-    right_tile_size = tile_size * tile_size;
-  } else if (sample_right_external.get_dimensionality() == 0) {
-    right_tile_size = 1;
-    left_tile_size = tile_size * tile_size;
-  }
+  //if (sample_left_external.get_dimensionality() == 0) {
+  //  left_tile_size = 1;
+  //  right_tile_size = tile_size * tile_size;
+  //} else if (sample_right_external.get_dimensionality() == 0) {
+  //  right_tile_size = 1;
+  //  left_tile_size = tile_size * tile_size;
+  //}
   left_indexed = new TileIndexedTensor<LEFT>(*this, left_bc, left_tile_size);
-  for(int i = 0; i < left_indexed->num_tiles(); i++){
-    std::sort(left_indexed->indexed_tensor[i].begin(), left_indexed->indexed_tensor[i].end(), [](const auto &a, const auto &b) {
-          return a.first < b.first;
-    });
-  }
+  assert(left_indexed->compute_nnz_count() == this->compute_nnz_count());
+  left_indexed->sort_keys();
+  
   right_indexed = new TileIndexedTensor<RIGHT>(other, right_bc, right_tile_size);
-  ListTensor<RES> result_tensor = left_indexed->template einsum_generic<RES, RIGHT>(*right_indexed, left_batch, left_contr);
-  left_indexed->destroy();
-  right_indexed->destroy();
-  return result_tensor;
+  assert(right_indexed->compute_nnz_count() == other.compute_nnz_count());
+  return left_indexed->template einsum_generic<RES, RIGHT>(*right_indexed, left_batch, left_contr);
+  //ListTensor<RES> result_tensor = left_indexed->template einsum_generic<RES, RIGHT>(*right_indexed, left_batch, left_contr);
+  //left_indexed->destroy();
+  //right_indexed->destroy();
+  //return result_tensor;
 }
 
 
@@ -771,6 +778,7 @@ ListTensor<RES> TileIndexedTensor<LEFT>::einsum_generic(TileIndexedTensor<RIGHT>
     assert(this->get_shape().size() > 0);
     assert(other.get_shape().size() > 0);
   int num_workers = std::thread::hardware_concurrency() / 2;
+  //int num_workers = 1;
   std::vector<TileAccumulator<RES>> thread_local_accumulators;
   std::vector<ListTensor<RES>> thread_local_results;
   int result_dimensionality = this->get_removed_shape().size() + other.get_removed_shape().size() + left_batch.get_dimensionality();
@@ -778,6 +786,8 @@ ListTensor<RES> TileIndexedTensor<LEFT>::einsum_generic(TileIndexedTensor<RIGHT>
     thread_local_accumulators.push_back(TileAccumulator<RES>(this->tile_size, other.tile_size));
     thread_local_results.push_back(ListTensor<RES>(result_dimensionality));
   }
+  //TileAccumulator<RES> myacc(this->tile_size, other.tile_size);
+  //ListTensor<RES> result_tensor(result_dimensionality);
   std::vector<int> zeros_like(left_batch.get_dimensionality(), 0);
   std::vector<int> left_batch_shape = this->gather_from_shape(left_batch);
   BoundedCoordinate sample_left_batch = BoundedCoordinate(zeros_like.data(), left_batch_shape.data(), left_batch.get_dimensionality());
@@ -787,9 +797,24 @@ ListTensor<RES> TileIndexedTensor<LEFT>::einsum_generic(TileIndexedTensor<RIGHT>
   std::vector<int> left_bc_shape = this->indexed_shape;
   zeros_like = std::vector<int>(this->indexed_shape.size(), 0);
   BoundedCoordinate sample_left_bc = BoundedCoordinate(zeros_like.data(), left_bc_shape.data(), left_bc_shape.size());
+  std::vector<int> right_bc_shape = other.indexed_shape;
+  assert(left_bc_shape == right_bc_shape);
   std::vector<int> right_external_shape = other.get_removed_shape();
   zeros_like = std::vector<int>(right_external_shape.size(), 0);
   BoundedCoordinate sample_right_external = BoundedCoordinate(zeros_like.data(), right_external_shape.data(), right_external_shape.size());
+  //std::cout<<"sample left batch "<<sample_left_batch.to_string()<<std::endl;
+  //std::cout<<"sample left external "<<sample_left_external.to_string()<<std::endl;
+  //std::cout<<"sample right external "<<sample_right_external.to_string()<<std::endl;
+  //std::cout<<"sample left bc "<<sample_left_bc.to_string()<<std::endl;
+  uint64_t batch_span = sample_left_batch.get_linear_bound();
+  //std::cout<<"Max possible batch val: "<<batch_span<<std::endl;
+  std::vector<int> batch_within_bc_dims;
+  for(int i = 0; i < left_batch.get_dimensionality(); i++){
+      batch_within_bc_dims.push_back(i);
+  }
+  BoundedPosition left_batch_within_bc = BoundedPosition(batch_within_bc_dims.begin(), batch_within_bc_dims.end());
+  //std::cout<<"Left tile size: "<<this->tile_size<<", right tile size: "<<other.tile_size<<std::endl;
+  
   tf::Taskflow taskflow;
   tf::Executor executor(num_workers);
   for (int i = 0; i < this->num_tiles(); i++) {
@@ -801,14 +826,17 @@ ListTensor<RES> TileIndexedTensor<LEFT>::einsum_generic(TileIndexedTensor<RIGHT>
         thread_local_accumulators[my_id].reset_accumulator(i, j);
         auto &myacc = thread_local_accumulators[my_id];
         auto &result_tensor = thread_local_results[my_id];
+        //myacc.reset_accumulator(i, j);
         uint64_t running_batch = uint64_t(-1);
-        auto left_tile_begin = left_tile.begin();
-        auto left_tile_end = left_tile.end();
-
         for (auto left_entry : left_tile) {
           auto right_entry = right_tile.find(left_entry.first);
           if (right_entry != right_tile.end()) {
-            uint64_t batch_index = BoundedCoordinate(left_entry.first, sample_left_bc).gather_linearize(left_batch);
+            uint64_t batch_index = BoundedCoordinate(left_entry.first, sample_left_bc).gather_linearize(left_batch_within_bc);
+            //if(batch_index >= batch_span){
+            //    std::cout<<"Error: batch index "<<batch_index<<" exceeds max possible batch value "<<batch_span<<" in einsum."<<std::endl;
+            //    assert(batch_index < batch_span);
+            //}
+
             if (batch_index != running_batch) {
               if (running_batch != uint64_t(-1)) {
                 myacc.drain_into(result_tensor, running_batch, sample_left_batch, sample_left_external, sample_right_external);
@@ -829,16 +857,29 @@ ListTensor<RES> TileIndexedTensor<LEFT>::einsum_generic(TileIndexedTensor<RIGHT>
     }
   }
   executor.run(taskflow).wait();
-  ListTensor<RES> result_tensor = thread_local_results[0];
+  ListTensor<RES>& result_tensor = thread_local_results[0];
+  uint64_t total_nnz = thread_local_accumulators[0].get_total_nnz();
   thread_local_accumulators[0].destroy();
   for (int thread_id = 1; thread_id < num_workers; thread_id++) {
     result_tensor.concatenate(thread_local_results[thread_id]);
+    total_nnz += thread_local_accumulators[thread_id].get_total_nnz();
     thread_local_accumulators[thread_id].destroy();
   }
+  assert(result_tensor.compute_nnz_count() == total_nnz);
+  //std::cout<<myacc.get_total_nnz()<<" non-zeros computed in einsum."<<std::endl;
   int *res_shape = new int[result_dimensionality];
   BoundedCoordinate res_cord = BoundedCoordinate(sample_left_batch, sample_left_external, sample_right_external);
   res_cord.get_shape(res_shape);
   result_tensor.set_shape(res_shape);
+  //auto first_coord = result_tensor.get_cord_at(0);
+  //std::cout<<"First coord of einsum result: "<<first_coord.to_string()<<std::endl;
+  //std::vector<int> dims;
+  //for(int i = 0; i < result_tensor.get_dimensionality(); i++){
+  //    dims.push_back(i);
+  //}
+  //SmallIndexedTensor<RES> checker(result_tensor, BoundedPosition(dims.begin(), dims.end()));
+  //std::cout<<"Einsum result nnz check: "<<checker.get_size()<<std::endl;
+  //std::cout<<"Einsum result nnz count: "<<result_tensor.compute_nnz_count()<<std::endl;
   return result_tensor;
 }
 
