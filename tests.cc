@@ -1022,6 +1022,41 @@ class DLPNO2DMultiplyTest : public ::testing::Test {
     FastccTensor<float> *left_tensor;
 };
 
+TEST_F(DLPNO2DMultiplyTest, BCTiledMultiply){
+    //R(b1, b2) = X(b1, b2) * Y(b1, b2)
+    CoOrdinate left_batch({0, 1});
+    CoOrdinate left_contr({});
+    CoOrdinate left_external({});
+    CoOrdinate right_batch({0, 1});
+    CoOrdinate right_contr({});
+    CoOrdinate right_external({});
+    TileIndexedTensor<float> left = TileIndexedTensor<float>(*this->left_tensor, CoOrdinate({0, 1}), 8);
+    TileIndexedTensor<float> right = TileIndexedTensor<float>(*this->left_tensor, CoOrdinate({0, 1}), 8);
+    ListTensor<float> result = left.einsum_generic<float>(right, left_batch, left_contr);
+    EXPECT_EQ(result.get_dimensionality(), 2);
+    FastccTensor<float> ground_truth(10);
+    for (int b = 0; b < B; b++) {
+        for (int c = 0; c < C; c++) {
+            auto left = (*this->left_tensor)[CoOrdinate({b, c})];
+            auto right = (*this->left_tensor)[CoOrdinate({b, c})];
+            auto res_nnz = left * right;
+            if (res_nnz != 0.0) {
+                NNZ<float> nnz(res_nnz, CoOrdinate({b, c}));
+                ground_truth.get_nonzeros().push_back(nnz);
+            }
+        }
+    }
+    EXPECT_EQ(result.compute_nnz_count(), ground_truth.get_size());
+    ground_truth._infer_dimensionality();
+    ground_truth._infer_shape();
+    ground_truth.sort_nnz();
+    FastccTensor<float> result_tensor = result.to_tensor();
+    result_tensor._infer_dimensionality();
+    result_tensor._infer_shape();
+    result_tensor.sort_nnz();
+    EXPECT_EQ(result_tensor, ground_truth);
+}
+
 TEST_F(DLPNO2DMultiplyTest, BCMultiply){
     //R(b) = X(b, c) * Y(b, c)
     CoOrdinate left_batch({0});
