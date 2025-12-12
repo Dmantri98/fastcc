@@ -167,6 +167,13 @@ public:
       coords[iter] = linearized % (bounds[iter] + 1);
       linearized = (linearized - coords[iter]) / (bounds[iter] + 1);
     }
+    if(this->as_bigint() != bigint){
+        std::cout<<"Error in reconstructing bounded coordinate from bigint"<<std::endl;
+        std::cout<<"Expected bigint: "<<bigint<<", got "<<this->as_bigint()<<std::endl;
+        std::cout<<"Reconstructed coordinate: "<<this->to_string()<<std::endl;
+        std::cout<<"Using sample coordinate: "<<sample_cord.to_string()<<std::endl;
+        assert(false);
+    }
     assert(this->as_bigint() == bigint); // TODO remove before flight
   }
   BoundedCoordinate(int *coords, int *bounds, int dimensions) {
