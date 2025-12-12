@@ -7,29 +7,32 @@
 #include <forward_list>
 #include <memory>
 class SparseCoIterator {
-     std::set<uint64_t> iteration_space;
+  std::set<uint64_t> iteration_space;
 
 public:
-     template<typename Inner, typename... Args>
-    SparseCoIterator(GroupedTensor<Inner>& tensor, Args... tensors) {
-        iteration_space.clear();
-        iteration_space.insert(tensor.keys_begin(), tensor.keys_end());
-        attach(tensors...);
+  template <typename Inner>
+  SparseCoIterator(GroupedTensor<Inner> &tensor) {
+    iteration_space.clear();
+    iteration_space.insert(tensor.keys_begin(), tensor.keys_end());
+  }
+  template <typename Inner, typename... Args> SparseCoIterator(GroupedTensor<Inner> &tensor, Args... tensors) {
+    iteration_space.clear();
+    iteration_space.insert(tensor.keys_begin(), tensor.keys_end());
+    attach(tensors...);
+  }
+  template <typename Inner> void attach(GroupedTensor<Inner> &tensor) {
+    std::set<uint64_t> new_iteration_space;
+    for (auto it = tensor.keys_begin(); it != tensor.keys_end(); it++) {
+      if (iteration_space.find(*it) != iteration_space.end()) {
+        new_iteration_space.insert(*it);
+      }
     }
-     template<typename Inner>
-    void attach(GroupedTensor<Inner>& tensor) {
-        std::set<uint64_t> new_iteration_space;
-        for(auto it = tensor.keys_begin(); it != tensor.keys_end(); it++) {
-            if(iteration_space.find(*it) != iteration_space.end()) {
-                new_iteration_space.insert(*it);
-            }
-        }
-        iteration_space.clear();
-        iteration_space = new_iteration_space;
-    }
-    using iterator = typename std::set<uint64_t>::iterator;
-    iterator begin() { return iteration_space.begin(); }
-    iterator end() { return iteration_space.end(); }
+    iteration_space.clear();
+    iteration_space = new_iteration_space;
+  }
+  using iterator = typename std::set<uint64_t>::iterator;
+  iterator begin() { return iteration_space.begin(); }
+  iterator end() { return iteration_space.end(); }
 };
 
 class SparseSymbol {
