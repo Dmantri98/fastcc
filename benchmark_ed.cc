@@ -69,6 +69,7 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1, FastccTen
       std::cout << "Time for first unfused multiply: " << time_span_firstmul.count() << std::endl;
       std::cout << "Number of non-zeros in intermediate tensor: " << gi0_inplace.compute_nnz_count() << std::endl;
 
+      uint64_t i1_size = 0;
       SparseCoIterator ispace(gi0_inplace, gg1);
       for (int i : ispace) {
         SparseCoIterator jspace(gg1[i], gc0);
@@ -77,6 +78,8 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1, FastccTen
             int my_id = executor.this_worker_id();
             TileIndexedTensor<double> i1;
             i1.fastcc_mac(gi0_inplace[i], gc0[j], BoundedPosition({0}), 1024);
+            i1_size += i1.compute_nnz_count();
+
             ListTensor<double> r_ij = gg1[i][j].fastcc_multiply<double>(i1);
             i1.destroy();
             thread_results[my_id].push_nnz(r_ij, i, mo_shape, j, mo_shape);
@@ -91,6 +94,7 @@ void run_eq0_fused(FastccTensor<double> &g0, FastccTensor<double> &g1, FastccTen
       std::chrono::high_resolution_clock::time_point t1 = std::chrono::high_resolution_clock::now();
       auto time_span = std::chrono::duration_cast<std::chrono::duration<double>>(t1 - t0);
       std::cout << "Time for fused multiply: " << time_span.count() << std::endl;
+      std::cout<<" Intermediate i1 total nnzs: "<<i1_size<<std::endl;
       ListTensor<double> final_result = thread_results[0].template flatten<double>();
       std::cout << "Got final result with " << final_result.run_through_nnz() << " nnzs" << std::endl;
       std::cout << "***** Finished fused eq0 *****" << std::endl;
@@ -398,46 +402,57 @@ void eq0_nnzk(FastccTensor<double> &g0, FastccTensor<double> &g1,
   }
 }
 
-void run_all_molecules() {
+void run_all_molecules(std::string mol) {
     std::string prefix = "/mnt/extra_storage/fused_dlpno_data/all_equations_data/output/output/";
     //std::vector<std::string> molecules = {"C2H6", "C3H8", "C4H10", "C5H12"};
-    std::vector<std::string> molecules = {"C5H12"};
-    for (const auto &mol : molecules) {
+    //std::vector<std::string> molecules = {"C6H14", "C7H16", "C8H18", "C9H20"};
+    //for (const auto &mol : molecules) {
     std::cout << "Running for molecule: " << mol << std::endl;
     std::string g0_path = prefix + mol + "/g_m_1_m_2_Κ_1.txt";
     std::string g1_path = prefix + mol + "/g_i_1_i_2_Κ_1.txt";
+    std::string g2_path = prefix + mol + "/g_i_1_m_1_Κ_1.txt";
     std::string c_path = prefix + mol + "/C_m_1_a_1_i_1.txt";
     std::string c1_path = prefix + mol + "/C_m_1_a_1_i_1_i_2.txt";
     FastccTensor<double> g0 = FastccTensor<double>(g0_path, false);
+    //FastccTensor<double> g2 = FastccTensor<double>(g2_path, false);
     FastccTensor<double> g1 = FastccTensor<double>(g1_path, false);
     FastccTensor<double> c = FastccTensor<double>(c_path, false);
-    FastccTensor<double> c1 = FastccTensor<double>(c1_path, false);
+    //FastccTensor<double> c1 = FastccTensor<double>(c1_path, false);
     g0._infer_dimensionality();
     g0._infer_shape();
     c._infer_dimensionality();
     c._infer_shape();
     g1._infer_dimensionality();
     g1._infer_shape();
-    c1._infer_dimensionality();
-    c1._infer_shape();
-    int m = std::max({g0.get_shape()[0], c.get_shape()[1], c1.get_shape()[2]});
-    int i = std::max({g1.get_shape()[0], c.get_shape()[0], c1.get_shape()[0]});
-    int k = std::max({g0.get_shape()[2], g1.get_shape()[2]});
-    int a = std::max({c.get_shape()[2], c1.get_shape()[3]});
-    std::cout<<"m: "<<m<<" i: "<<i<<" k: "<<k<<" a: "<<a<<std::endl;
-    g0.mark_shape({m, m, k});
-    g1.mark_shape({i, i, k});
-    c.mark_shape({i, m, a});
-    c1.mark_shape({i, i, m, a});
+    //g2._infer_dimensionality();
+    //g2._infer_shape();
+    //c1._infer_dimensionality();
+    //c1._infer_shape();
+    //int m = std::max({g0.get_shape()[0], c.get_shape()[1], c1.get_shape()[2]});
+    //int i = std::max({g1.get_shape()[0], c.get_shape()[0], c1.get_shape()[0]});
+    //int k = std::max({g0.get_shape()[2], g1.get_shape()[2]});
+    //int a = std::max({c.get_shape()[2], c1.get_shape()[3]});
+    //int m = std::max({g2.get_shape()[1], c.get_shape()[1], c1.get_shape()[2]});
+    //int i = std::max({g2.get_shape()[0], c.get_shape()[0], c1.get_shape()[0]});
+    //int k = g2.get_shape()[2];
+    //int a = std::max({c.get_shape()[2], c1.get_shape()[3]});
+    //std::cout<<"m: "<<m<<" i: "<<i<<" k: "<<k<<" a: "<<a<<std::endl;
+    //g2.mark_shape({m, m, k});
+    //g0.mark_shape({m, m, k});
+    //g1.mark_shape({i, i, k});
+    //c.mark_shape({i, m, a});
+    //c1.mark_shape({i, i, m, a});
     //run_eq0_unfused(g0, g1, c);
     //run_eq1_unfused(g0, g1, c1);
-    //run_eq0_fused(g0, g1, c);
-    run_eq1_fused(g0, g1, c1);
+    run_eq0_fused(g0, g1, c);
+    //run_eq1_fused(g0, g1, c1);
+    //run_eq2_unfused(g2, c, c1);
+    //g2.destroy();
     g0.destroy();
     g1.destroy();
     c.destroy();
-    c1.destroy();
-    }
+    //c1.destroy();
+    //}
 }
 
 void coarsen_and_run_all_molecules() {
@@ -451,13 +466,13 @@ void coarsen_and_run_all_molecules() {
     std::string c_path = prefix + mol + "/C_m_1_a_1_i_1.txt";
     std::string c1_path = prefix + mol + "/C_m_1_a_1_i_1_i_2.txt";
     FastccTensor<double> g0 = FastccTensor<double>(g0_path, false);
-    g0 = g0.coarsen(4);
+    g0 = g0.coarsen(2);
     FastccTensor<double> g1 = FastccTensor<double>(g1_path, false);
-    g1 = g1.coarsen(4);
+    g1 = g1.coarsen(2);
     FastccTensor<double> c = FastccTensor<double>(c_path, false);
-    c = c.coarsen(4);
+    c = c.coarsen(2);
     FastccTensor<double> c1 = FastccTensor<double>(c1_path, false);
-    c1 = c1.coarsen(4);
+    c1 = c1.coarsen(2);
     g0._infer_dimensionality();
     g0._infer_shape();
     c._infer_dimensionality();
@@ -470,8 +485,13 @@ void coarsen_and_run_all_molecules() {
     }
 }
 
-int main() {
-    coarsen_and_run_all_molecules();
+int main(int argc, char **argv) {
+    if(argc < 2){
+        std::cout<<"Please provide molecule name as command line argument"<<std::endl;
+        return 1;
+    }
+    std::string molecule = argv[1];
+    run_all_molecules(molecule);
 
     
   //FastccTensor<double> g0 = FastccTensor<double>("./g_m1_m2_k1.tns", false);
