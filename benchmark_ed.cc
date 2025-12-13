@@ -123,13 +123,15 @@ void run_eq1_fused(FastccTensor<double> &g0, FastccTensor<double> &g1, FastccTen
       //g0.destroy();
       //g1.destroy();
       //c.destroy();
-      int a = c.get_shape()[3]+1;
-      int i = g1.get_shape()[0]+1;
-      int k = g0.get_shape()[2]+1;
-      int u = g0.get_shape()[0]+1;
+      int a = c.get_shape()[3];
+      int i = g1.get_shape()[0];
+      int k = g0.get_shape()[2];
+      int u = g0.get_shape()[0];
+      std::cout<<"in equation, shapes are a: "<<a<<" i: "<<i<<" k: "<<k<<" u: "<<u<<std::endl;
       std::vector<int> outer_shape = {a, i, i, i, a};
       GroupedTensor<TileIndexedTensor<double>> gi0_inplace(5, BoundedPosition({2}), BoundedPosition({2, 0}));
       std::vector<int> gi0_shape = {u, k, i, i, a};
+      std::vector<int> slice_shape = {u, k, i, a};
       gi0_inplace.set_shape(gi0_shape);
       std::cout << "Gonna run first contraction to form intermediate tensor" << std::endl;
       auto t0 = std::chrono::high_resolution_clock::now();
@@ -143,6 +145,7 @@ void run_eq1_fused(FastccTensor<double> &g0, FastccTensor<double> &g1, FastccTen
       SparseCoIterator a3_space(gc0);
       SparseCoIterator i2_space(gi0_inplace, gg1);
       int num_workers = std::thread::hardware_concurrency() / 2;
+      //int num_workers = 1;
       tf::Taskflow taskflow;
       tf::Executor executor(num_workers);
       auto t1 = std::chrono::high_resolution_clock::now();
@@ -159,6 +162,10 @@ void run_eq1_fused(FastccTensor<double> &g0, FastccTensor<double> &g1, FastccTen
             TileIndexedTensor<double> &gc0_slice = gc0[a3];
             TileIndexedTensor<double> &gg1_slice = gg1[i2];
             i1.einsum_mac(gi0_slice, gc0_slice, BoundedPosition({2}), BoundedPosition({0}), BoundedPosition({3, 1}), tile_size);
+            if(i1.compute_nnz_count() == 0){
+                //std::cout<<"Warning: intermediate tensor has zero nnzs for a3: "<<a3<<" i2: "<<i2<<std::endl;
+                return;
+            }
             i1.sort_keys();
             ListTensor<double> a3_i2_result = i1.einsum_generic<double>(gg1_slice, BoundedPosition({3}), BoundedPosition({1}));
             // result.push_nnz(a3_i2_result, a3, std::vector<int>({a}), i2, std::vector<int>({i}));
@@ -397,7 +404,7 @@ Tensor<double> g0 = read("./g_m1_m2_k1.tns", Format({Dense, Sparse, Sparse}));
 void run_all_molecules() {
     std::string prefix = "/mnt/extra_storage/fused_dlpno_data/all_equations_data/output/output/";
     //std::vector<std::string> molecules = {"C2H6", "C3H8", "C4H10", "C5H12"};
-    std::vector<std::string> molecules = {"C3H8"};
+    std::vector<std::string> molecules = {"C5H12"};
     for (const auto &mol : molecules) {
     std::cout << "Running for molecule: " << mol << std::endl;
     std::string g0_path = prefix + mol + "/g_m_1_m_2_Κ_1.txt";
@@ -416,10 +423,23 @@ void run_all_molecules() {
     g1._infer_shape();
     c1._infer_dimensionality();
     c1._infer_shape();
+    int m = std::max({g0.get_shape()[0], c.get_shape()[1], c1.get_shape()[2]});
+    int i = std::max({g1.get_shape()[0], c.get_shape()[0], c1.get_shape()[0]});
+    int k = std::max({g0.get_shape()[2], g1.get_shape()[2]});
+    int a = std::max({c.get_shape()[2], c1.get_shape()[3]});
+    std::cout<<"m: "<<m<<" i: "<<i<<" k: "<<k<<" a: "<<a<<std::endl;
+    g0.mark_shape({m, m, k});
+    g1.mark_shape({i, i, k});
+    c.mark_shape({i, m, a});
+    c1.mark_shape({i, i, m, a});
     //run_eq0_unfused(g0, g1, c);
-    run_eq1_unfused(g0, g1, c1);
+    //run_eq1_unfused(g0, g1, c1);
     //run_eq0_fused(g0, g1, c);
     run_eq1_fused(g0, g1, c1);
+    g0.destroy();
+    g1.destroy();
+    c.destroy();
+    c1.destroy();
     }
 }
 

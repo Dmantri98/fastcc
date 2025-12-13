@@ -121,6 +121,15 @@ public:
     return shape_vec;
   }
 
+  void mark_shape(std::vector<int> const& some_shape){
+      for (auto &nnz : nonzeros) {
+        nnz.get_coords().set_shape(some_shape);
+      }
+      this->shape = new int[some_shape.size()];
+      this->dimensionality = some_shape.size();
+      memcpy(this->shape, some_shape.data(), some_shape.size() * sizeof(int));
+  }
+
   void _infer_shape() {
     // TODO this is a mem-leak. Add a guard before allocation
     if (nonzeros.size() > 0) {
@@ -675,6 +684,20 @@ void TileIndexedTensor<RES>::einsum_mac(TileIndexedTensor<LEFT> &left, TileIndex
   BoundedCoordinate sample_left_external = BoundedCoordinate(zeros_like.data(), left_external_shape.data(), left_external_shape.size());
   std::vector<int> left_bc_shape = left.indexed_shape;
   assert(left_bc_shape.size() == left_batch.get_dimensionality() + left_contr.get_dimensionality());
+  std::vector<int> right_bc_shape = right.indexed_shape;
+  if (left_bc_shape != right_bc_shape) {
+    std::cout << "Error: left and right bounded coordinate shapes do not match in einsum_mac. Left bc shape : ";
+    for (auto l : left_bc_shape) {
+        std::cout << l << " ";
+    }
+    std::cout << std::endl;
+    std::cout<<" Right shape is :";
+    for( auto r : right_bc_shape){
+        std::cout << r << " ";
+    }
+    std::cout<<std::endl;
+  }
+  assert(left_bc_shape == right_bc_shape);
   zeros_like = std::vector<int>(left.indexed_shape.size(), 0);
   BoundedCoordinate sample_left_bc = BoundedCoordinate(zeros_like.data(), left_bc_shape.data(), left_bc_shape.size());
   //std::cout<<"sample_left_bc "<<sample_left_bc.to_string()<<std::endl;
@@ -798,6 +821,18 @@ ListTensor<RES> TileIndexedTensor<LEFT>::einsum_generic(TileIndexedTensor<RIGHT>
   zeros_like = std::vector<int>(this->indexed_shape.size(), 0);
   BoundedCoordinate sample_left_bc = BoundedCoordinate(zeros_like.data(), left_bc_shape.data(), left_bc_shape.size());
   std::vector<int> right_bc_shape = other.indexed_shape;
+  if (left_bc_shape != right_bc_shape) {
+    std::cout << "Error: left and right bounded coordinate shapes do not match in einsum_generic. Left bc shape : ";
+    for (auto l : left_bc_shape) {
+        std::cout << l << " ";
+    }
+    std::cout << std::endl;
+    std::cout<<" Right shape is :";
+    for( auto r : right_bc_shape){
+        std::cout << r << " ";
+    }
+    std::cout<<std::endl;
+  }
   assert(left_bc_shape == right_bc_shape);
   std::vector<int> right_external_shape = other.get_removed_shape();
   zeros_like = std::vector<int>(right_external_shape.size(), 0);
