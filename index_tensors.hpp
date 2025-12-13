@@ -264,6 +264,26 @@ public:
       delete my_own_heap;
   }
 
+  uint64_t get_max_fibre_size(int dimension) {
+    std::unordered_map<uint64_t, uint64_t> fibre_sizes;
+    for (auto const &nnz : *this) {
+      uint64_t fibre_index = nnz.get_coords().get_at(dimension);
+      auto it = fibre_sizes.find(fibre_index);
+      if (it != fibre_sizes.end()) {
+        it->second += 1;
+      } else {
+        fibre_sizes[fibre_index] = 1;
+      }
+    }
+    uint64_t max_size = 0;
+    for (auto &entry : fibre_sizes) {
+      if (entry.second > max_size) {
+        max_size = entry.second;
+      }
+    }
+    return max_size;
+  }
+
   class Iterator {
     NNZNode<DT>* current;
     public:

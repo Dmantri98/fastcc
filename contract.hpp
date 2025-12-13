@@ -176,6 +176,28 @@ public:
       return result;
   }
 
+  uint64_t get_max_fibre_size(int dimension) {
+    this->_infer_dimensionality();
+    this->_infer_shape();
+    std::unordered_map<uint64_t, uint64_t> fibre_sizes;
+    for (auto &nnz : nonzeros) {
+      uint64_t fibre_index = nnz.get_coords().get_index(dimension);
+      auto it = fibre_sizes.find(fibre_index);
+      if (it != fibre_sizes.end()) {
+        it->second += 1;
+      } else {
+        fibre_sizes[fibre_index] = 1;
+      }
+    }
+    uint64_t max_size = 0;
+    for (auto &entry : fibre_sizes) {
+      if (entry.second > max_size) {
+        max_size = entry.second;
+      }
+    }
+    return max_size;
+  }
+
 template <class RES, class RIGHT>
   ListTensor<RES>
   fastcc_multiply(FastccTensor<RIGHT> &other, CoOrdinate left_contr,
