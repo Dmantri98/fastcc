@@ -115,7 +115,7 @@ template <> FastccTensor<double>::FastccTensor(std::string filename, bool has_he
   std::cout << "Percentage density : "
             << (float(this->nonzeros.size()) /
                 float(std::accumulate(
-                    extents.begin(), extents.end(), 1, std::multiplies<int>())))
+                    extents.begin(), extents.end(), 1, std::multiplies<uint64_t>())))
                    * 100.0
             << "%" << std::endl;
   std::cout << std::endl;
