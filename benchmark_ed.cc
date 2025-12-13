@@ -207,7 +207,7 @@ void run_eq0_1dfused(FastccTensor<double> &g0, FastccTensor<double> &g1, FastccT
     
 
     if (fork() == 0) {
-      std::cout << "***** Running fused eq0 *****" << std::endl;
+      std::cout << "***** Running 1D fused eq0 *****" << std::endl;
 
       int tile_size = 512;
       int mo = c.get_shape()[0];
@@ -265,6 +265,74 @@ void run_eq0_1dfused(FastccTensor<double> &g0, FastccTensor<double> &g1, FastccT
     }
     // std::ofstream outfile("result_eq0_fused.tns");
     // outfile << final_result.to_string();
+}
+
+void run_eq1_1dfused(FastccTensor<double> &g0, FastccTensor<double> &g1, FastccTensor<double> &c) {
+    // R(i1, i3, i2, a2, a3) = (((g0(u1, u2, k1) * c(i2, i1, u1, a2)) * c(i1, i3, u2, a3))) * g1(i2, i3, k1)
+    // for a2 in C
+    //    I0(u2, k1, i2, i1) = g0(u1, u2, k1) * c[a2](i2, i1, u1)              --> batch , contr u1
+    //    I1(i1, k1, i3, a3) = I0(u2, k1, i2, i1) * c(i1, i3, u2, a3)           --> batch i1, contr u2
+    //    R[a2](i3, i1, i2, a3) = I1(i1, k1, i3, a3) * g1(i2, i3, k1)               --> batch i3, contr k1
+    //
+    if (fork() == 0) {
+      std::cout << "***** Running fused eq1 *****" << std::endl;
+      int tile_size = 1024;
+      TileIndexedTensor<double> tg0 = TileIndexedTensor<double>(g0, CoOrdinate({0}), tile_size);
+      GroupedTensor<TileIndexedTensor<double>> gc0 = GroupedTensor<TileIndexedTensor<double>>(c, BoundedPosition({3}), BoundedPosition({2}));
+      TileIndexedTensor<double> tg1 = TileIndexedTensor<double>(g1, CoOrdinate({1, 2}), tile_size);
+      TileIndexedTensor<double> tc1 = TileIndexedTensor<double>(c, CoOrdinate({0, 2}), tile_size);
+      g0.destroy();
+      g1.destroy();
+      c.destroy();
+      int a = c.get_shape()[3];
+      int i = g1.get_shape()[0];
+      int k = g0.get_shape()[2];
+      int u = g0.get_shape()[0];
+      std::cout<<"in equation, shapes are a: "<<a<<" i: "<<i<<" k: "<<k<<" u: "<<u<<std::endl;
+      std::vector<int> outer_shape = {a, i, i, i, a};
+      auto t0 = std::chrono::high_resolution_clock::now();
+      int num_workers = std::thread::hardware_concurrency() / 2;
+      tf::Taskflow taskflow;
+      tf::Executor executor(num_workers);
+      auto t1 = std::chrono::high_resolution_clock::now();
+      std::vector<ListTensor<ListTensor<double>>> thread_result_tensors(num_workers);
+      SparseCoIterator a2_space(gc0);
+      for (auto a2 : a2_space) {
+        taskflow.emplace([&, a2]() {
+          TileIndexedTensor<double> i0;
+          i0.fastcc_mac(tg0, gc0[a2], BoundedPosition({3, 0}), tile_size);
+          if(i0.compute_nnz_count() == 0){
+              return;
+          }
+          i0.sort_keys();
+          TileIndexedTensor<double> i1;
+          i1.einsum_mac(i0, tc1, BoundedPosition({3}), BoundedPosition({0}), BoundedPosition({2, 1}), tile_size);
+          if (i1.compute_nnz_count() == 0) {
+            return;
+          }
+          i1.sort_keys();
+          ListTensor<double> a3_i2_result = i1.einsum_generic<double>(tg1, BoundedPosition({2}), BoundedPosition({1}));
+          thread_result_tensors[executor.this_worker_id()].push_nnz(a3_i2_result, a2, std::vector<int>({a}));
+          i1.destroy();
+        });
+      }
+      executor.run(taskflow).wait();
+      for (int i = 1; i < num_workers; i++) {
+        thread_result_tensors[0].concatenate(thread_result_tensors[i]);
+      }
+      auto t_fused = std::chrono::high_resolution_clock::now();
+      auto time_span_fused = std::chrono::duration_cast<std::chrono::duration<double>>(t_fused - t0);
+      thread_result_tensors[0].set_shape(outer_shape.data());
+      std::cout << "Time for fused multiply: " << time_span_fused.count() << std::endl;
+      std::cout<<"Total time for fused eq1: "<<std::chrono::duration_cast<std::chrono::duration<double>>(t_fused - t0).count()<<std::endl;
+      ListTensor<double> final_result = thread_result_tensors[0].template flatten<double>();
+      std::cout << "Got final result with " << final_result.run_through_nnz() << " nnzs" << std::endl;
+      std::cout << "***** Finished fused eq1 *****" << std::endl;
+    } else {
+
+      int stat;
+      wait(&stat);
+    }
 }
 
 void run_eq1_unfused(FastccTensor<double> &g0, FastccTensor<double>& g1, FastccTensor<double> &c) {
@@ -469,6 +537,83 @@ void eq0_nnzk(FastccTensor<double> &g0, FastccTensor<double> &g1,
   }
 }
 
+void eq1_nnzk(FastccTensor<double> &g0, FastccTensor<double> &g1,
+                     FastccTensor<double> &c) {
+    // I0(u2, k1, i2, i1, a2) = g0(u1, u2, k1) * c(i2, i1, u1, a2)              --> batch , contr u1
+    // I1(i1, k1, i2, a2, i3, a3) = I0(u2, k1, i2, i1, a2) * c(i1, i3, u2, a3)  --> batch i1, contr u2
+    // R(i2, i3, i1, a2, a3) = I1(i1, k1, i2, a2, i3, a3) * g1(i2, i3, k1)      --> batch i2, i3, contr k1
+
+  if (fork() == 0) {
+      std::cout<<"***** Running unfused eq1 *****"<<std::endl;
+      int tile_size = 1024;
+    ListTensor<double> lg1 = ListTensor<double>(g1);
+    ListTensor<double> lg0 = ListTensor<double>(g0);
+    ListTensor<double> lc = ListTensor<double>(c);
+    g0.destroy();
+    g1.destroy();
+    c.destroy();
+    std::cout << "Made list tensors" << std::endl;
+    std::chrono::high_resolution_clock::time_point t0 =
+        std::chrono::high_resolution_clock::now();
+    ListTensor<double> int0 =
+        lg0.fastcc_multiply<double>(lc, BoundedPosition({0}), BoundedPosition({2}), tile_size);
+    std::chrono::high_resolution_clock::time_point t1 =
+        std::chrono::high_resolution_clock::now();
+    std::cout<<"Made first intermediate tensor with "
+             << int0.run_through_nnz() << " nnzs" << std::endl;
+    std::vector<uint64_t> max_fibre_lengths_int0(int0.get_dimensionality(), 0);
+    std::cout<<"int0 tensor fibre lengths: "<<std::endl;
+    for(int i = 0; i < int0.get_dimensionality(); i++){
+        max_fibre_lengths_int0[i] = int0.get_max_fibre_size(i);
+        std::cout<<"Max fibre length for dim "<<i<<" is "<<max_fibre_lengths_int0[i]<<std::endl;
+    }
+    auto time_span =
+        std::chrono::duration_cast<std::chrono::duration<double>>(t1 - t0);
+    std::cout << "Time for first multiply: " << time_span.count() << std::endl;
+    std::chrono::high_resolution_clock::time_point t2 =
+        std::chrono::high_resolution_clock::now();
+    ListTensor<double> int1 =
+        int0.multiply_3d_tiled<double>(lc, BoundedPosition({3}), BoundedPosition({0}), BoundedPosition({1, 2, 4}),
+                                       BoundedPosition({0}), BoundedPosition({2}), BoundedPosition({1, 3}), tile_size);
+    std::chrono::high_resolution_clock::time_point t3 =
+        std::chrono::high_resolution_clock::now();
+    time_span =
+        std::chrono::duration_cast<std::chrono::duration<double>>(t3 - t2);
+    std::cout<<"Made second intermediate tensor with "
+             << int1.run_through_nnz() << " nnzs" << std::endl;
+    std::vector<uint64_t> max_fibre_lengths_int1(int1.get_dimensionality(), 0);
+    std::cout<<"int1 intermediate fibre lengths: "<<std::endl;
+    for(int i = 0; i < int1.get_dimensionality(); i++){
+        max_fibre_lengths_int1[i] = int1.get_max_fibre_size(i);
+        std::cout<<"Max fibre length for dim "<<i<<" is "<<max_fibre_lengths_int1[i]<<std::endl;
+    }
+    std::cout << "Time for second multiply: " << time_span.count() << std::endl;
+    std::chrono::high_resolution_clock::time_point t4 =
+        std::chrono::high_resolution_clock::now();
+    ListTensor<double> result = lg1.multiply_3d_tiled<double>(int1, BoundedPosition({2, 4}), BoundedPosition({1}), BoundedPosition({0, 3, 5}),
+                                                              BoundedPosition({0, 1}), BoundedPosition({2}), BoundedPosition({}), tile_size);
+    std::vector<uint64_t> max_fibre_lengths_result(result.get_dimensionality(), 0);
+    std::cout<<"Result fibre lengths: "<<std::endl;
+    for(int i = 0; i < result.get_dimensionality(); i++){
+        max_fibre_lengths_result[i] = result.get_max_fibre_size(i);
+        std::cout<<"Max fibre length for dim "<<i<<" is "<<max_fibre_lengths_result[i]<<std::endl;
+    }
+    std::chrono::high_resolution_clock::time_point t5 =
+        std::chrono::high_resolution_clock::now();
+    time_span =
+        std::chrono::duration_cast<std::chrono::duration<double>>(t5 - t4);
+    std::cout << "Time for third multiply: " << time_span.count() << std::endl;
+    std::cout << "result has " << result.run_through_nnz() << " nnzs"
+              << std::endl;
+    std::cout<<"***** Finished unfused eq0 *****"<<std::endl;
+
+    exit(0);
+  } else {
+    int stat;
+    wait(&stat);
+  }
+}
+
 void run_all_molecules(std::string mol) {
     std::string prefix = "/mnt/extra_storage/fused_dlpno_data/all_equations_data/output/output/";
     //std::vector<std::string> molecules = {"C2H6", "C3H8", "C4H10", "C5H12"};
@@ -483,12 +628,12 @@ void run_all_molecules(std::string mol) {
     FastccTensor<double> g0 = FastccTensor<double>(g0_path, false);
     //FastccTensor<double> g2 = FastccTensor<double>(g2_path, false);
     FastccTensor<double> g1 = FastccTensor<double>(g1_path, false);
-    FastccTensor<double> c = FastccTensor<double>(c_path, false);
-    //FastccTensor<double> c1 = FastccTensor<double>(c1_path, false);
+    //FastccTensor<double> c = FastccTensor<double>(c_path, false);
+    FastccTensor<double> c1 = FastccTensor<double>(c1_path, false);
     g0._infer_dimensionality();
     g0._infer_shape();
-    c._infer_dimensionality();
-    c._infer_shape();
+    c1._infer_dimensionality();
+    c1._infer_shape();
     g1._infer_dimensionality();
     g1._infer_shape();
     //g2._infer_dimensionality();
@@ -511,20 +656,20 @@ void run_all_molecules(std::string mol) {
     //c1.mark_shape({i, i, m, a});
     //run_eq0_unfused(g0, g1, c);
     //run_eq1_unfused(g0, g1, c1);
-    run_eq0_1dfused(g0, g1, c);
+    run_eq1_1dfused(g0, g1, c1);
     //run_eq1_fused(g0, g1, c1);
     //run_eq2_unfused(g2, c, c1);
     //g2.destroy();
     g0.destroy();
     g1.destroy();
-    c.destroy();
-    //c1.destroy();
+    //c.destroy();
+    c1.destroy();
     //}
 }
 
 void coarsen_and_run_all_molecules() {
     std::string prefix = "/mnt/extra_storage/fused_dlpno_data/all_equations_data/output/output/";
-    std::vector<std::string> molecules = {"C2H6", "C3H8", "C4H10", "C5H12"};
+    std::vector<std::string> molecules = {"C4H10", "C5H12", "C6H14", "C7H16", "C8H18"};
     //std::vector<std::string> molecules = {"C2H6"};
     for (const auto &mol : molecules) {
     std::cout << "Running for molecule: " << mol << std::endl;
@@ -548,47 +693,16 @@ void coarsen_and_run_all_molecules() {
     g1._infer_shape();
     c1._infer_dimensionality();
     c1._infer_shape();
-    eq0_nnzk(g0, g1, c);
+    eq1_nnzk(g0, g1, c1);
     }
 }
 
 int main(int argc, char **argv) {
+    //coarsen_and_run_all_molecules();
     if(argc < 2){
         std::cout<<"Please provide molecule name as command line argument"<<std::endl;
         return 1;
     }
     std::string molecule = argv[1];
     run_all_molecules(molecule);
-
-    
-  //FastccTensor<double> g0 = FastccTensor<double>("./g_m1_m2_k1.tns", false);
-  //FastccTensor<double> c = FastccTensor<double>("./C_i1_m1_a1.tns", false);
-  //g0._infer_dimensionality();
-  //g0._infer_shape();
-  //c._infer_dimensionality();
-  //c._infer_shape();
-  //FastccTensor<double> g1 = FastccTensor<double>("./g_i2_i1_k1.tns", false);
-  //g1._infer_dimensionality();
-  //g1._infer_shape();
-  ////run_eq0_fused_kouter(g0, g1, c);
-  //run_eq0_fused(g0, g1, c);
-  ////run_eq0_unfused(g0, g1, c);
-  
-    
-
-  //FastccTensor<double> their_result = FastccTensor<double>("./I_i1_m2_k1_a1.tns", false);
-  //their_result._infer_dimensionality();
-  //their_result._infer_shape();
-  //run_line3(g, c, their_result);
-  //g1._infer_dimensionality();
-  //g1._infer_shape();
-
-  //FastccTensor<double> C_o_p_q = FastccTensor<double>("./C_o_p_q.tns", false);
-  //run_test_example(C_o_p_q);
-
-  //FastccTensor<double> our_result = FastccTensor<double>("./result_line3.tns", true);
-  //our_result._infer_dimensionality();
-  //our_result._infer_shape();
-  //compare_permutation(their_result, our_result);
-  //run_test_example(opq);
 }
