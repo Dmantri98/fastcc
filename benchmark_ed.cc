@@ -8,7 +8,6 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <vector>
-#include "taco_kernel.hpp"
 static float scaling_factor = 50.5;
 
 
@@ -198,6 +197,74 @@ void run_eq1_fused(FastccTensor<double> &g0, FastccTensor<double> &g1, FastccTen
       int stat;
       wait(&stat);
     }
+}
+
+void run_eq0_1dfused(FastccTensor<double> &g0, FastccTensor<double> &g1, FastccTensor<double> &c) {
+    // I0(u2, k1, i1, a1) = g0(u1, u2, k1) * c(i1, u1, a1)        --> batch , contr u1
+    // for a1 in I0
+    //    I0[a1](u2, k1, i1) * c(i2, u2, a2) = I1(k1, i1, i2, a2)     --> batch , contr u2
+    //    g1(i2, i1, k1) * I1(k1, i1, i2, a2) = R[a1](i1, i2, a2)  --> batch i1, i2, contr k1
+    
+
+    if (fork() == 0) {
+      std::cout << "***** Running fused eq0 *****" << std::endl;
+
+      int tile_size = 512;
+      int mo = c.get_shape()[0];
+      int mu = g0.get_shape()[0];
+      int df = g0.get_shape()[2];
+      int pno = c.get_shape()[2];
+      TileIndexedTensor<double> tg1 = TileIndexedTensor<double>(g1, CoOrdinate({1, 0, 2}), tile_size);
+      tg1.sort_keys();
+      TileIndexedTensor<double> tc0 = TileIndexedTensor<double>(c, CoOrdinate({1}), tile_size);
+      TileIndexedTensor<double> tg0 = TileIndexedTensor<double>(g0, CoOrdinate({0}), tile_size);
+      std::vector<int> i1_shape = {df, pno, pno}, pno_shape = {pno}, outer_shape = {pno};
+      int num_workers = std::thread::hardware_concurrency() / 2;
+      std::vector<ListTensor<ListTensor<double>>> thread_results(num_workers);
+      tf::Taskflow taskflow;
+      tf::Executor executor(num_workers);
+      std::chrono::high_resolution_clock::time_point t0 = std::chrono::high_resolution_clock::now();
+      GroupedTensor<TileIndexedTensor<double>> gi0_inplace(4, BoundedPosition({3}), BoundedPosition({0}));
+      std::vector<int> gi0_shape = {mu, df, mo, pno};
+      gi0_inplace.set_shape(gi0_shape);
+      std::cout << "Gonna run first contraction to form intermediate tensor" << std::endl;
+      gi0_inplace.fastcc_mac_parallel(tg0, tc0, tile_size, BoundedPosition({3}), BoundedPosition({0}));
+      std::chrono::high_resolution_clock::time_point t_firstmul = std::chrono::high_resolution_clock::now();
+      auto time_span_firstmul = std::chrono::duration_cast<std::chrono::duration<double>>(t_firstmul - t0);
+      std::cout << "Time for first unfused multiply: " << time_span_firstmul.count() << std::endl;
+      std::cout << "Number of non-zeros in intermediate tensor: " << gi0_inplace.compute_nnz_count() << std::endl;
+
+      uint64_t i1_size = 0;
+      SparseCoIterator a_space(gi0_inplace);
+      for (int a : a_space) {
+        taskflow.emplace([&, a]() {
+          int my_id = executor.this_worker_id();
+          TileIndexedTensor<double> i1;
+          i1.fastcc_mac(gi0_inplace[a], tc0, BoundedPosition({1, 2, 0}), tile_size);
+          i1_size += i1.compute_nnz_count();
+          ListTensor<double> r_ij = tg1.einsum_generic<double>(i1, BoundedPosition({1, 0}), BoundedPosition({2}));
+          i1.destroy();
+          thread_results[my_id].push_nnz(r_ij, a, pno_shape);
+        });
+      }
+      executor.run(taskflow).wait();
+      for (int i = 1; i < num_workers; i++) {
+        thread_results[0].concatenate(thread_results[i]);
+      }
+      thread_results[0].set_shape(outer_shape.data());
+      std::chrono::high_resolution_clock::time_point t1 = std::chrono::high_resolution_clock::now();
+      auto time_span = std::chrono::duration_cast<std::chrono::duration<double>>(t1 - t0);
+      std::cout << "Time for fused multiply: " << time_span.count() << std::endl;
+      std::cout<<" Intermediate i1 total nnzs: "<<i1_size<<std::endl;
+      ListTensor<double> final_result = thread_results[0].template flatten<double>();
+      std::cout << "Got final result with " << final_result.run_through_nnz() << " nnzs" << std::endl;
+      std::cout << "***** Finished fused eq0 *****" << std::endl;
+    } else {
+      int stat;
+      wait(&stat);
+    }
+    // std::ofstream outfile("result_eq0_fused.tns");
+    // outfile << final_result.to_string();
 }
 
 void run_eq1_unfused(FastccTensor<double> &g0, FastccTensor<double>& g1, FastccTensor<double> &c) {
@@ -444,7 +511,7 @@ void run_all_molecules(std::string mol) {
     //c1.mark_shape({i, i, m, a});
     //run_eq0_unfused(g0, g1, c);
     //run_eq1_unfused(g0, g1, c1);
-    run_eq0_fused(g0, g1, c);
+    run_eq0_1dfused(g0, g1, c);
     //run_eq1_fused(g0, g1, c1);
     //run_eq2_unfused(g2, c, c1);
     //g2.destroy();
